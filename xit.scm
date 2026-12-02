@@ -100,6 +100,121 @@
 (define GIT-BRANCH-BUFFER-NAME XIT-BRANCH-BUFFER-NAME)
 (define GIT-GRAPH-BUFFER-NAME XIT-GRAPH-BUFFER-NAME)
 
+;; =============================================================================
+;; Keymap Definition Hashes (Configurable)
+;; =============================================================================
+
+;; The same bindings are installed for normal and select mode: Helix uses a
+;; separate keymap once `v` starts a selection, so `s`, `u` and `D` must be
+;; present in both for the selection workflow to work.
+(define XIT-BUFFER-KEYS
+  (hash
+    "s"
+    ":git-stage"
+    "u"
+    ":git-unstage"
+    "D"
+    ":git-discard"
+    "ret"
+    ":git-fold-toggle"
+    "tab"
+    ":git-fold-toggle"
+    "o"
+    ":git-open"
+    "O"
+    ":git-resolve-ours"
+    "T"
+    ":git-resolve-theirs"
+    "M"
+    ":git-merge-continue"
+    "X"
+    ":git-merge-abort"
+    "c"
+    ":git-commit"
+    "C"
+    ":git-commit-amend"
+    "S"
+    ":git-stage-all"
+    "U"
+    ":git-unstage-all"
+    "P"
+    ":git-push"
+    "p"
+    ":git-pull"
+    "B"
+    ":git-branches"
+    "r"
+    ":git-refresh"
+    "q"
+    ":git-close"
+    "?"
+    ":git-help"))
+
+(define XIT-KEYMAPS
+  (hash "normal" XIT-BUFFER-KEYS "select" XIT-BUFFER-KEYS))
+
+(define XIT-BRANCH-BUFFER-KEYS
+  (hash
+    "ret"
+    ":git-branches-checkout"
+    "tab"
+    ":git-branches-diff"
+    "c"
+    ":git-branches-create"
+    "D"
+    ":git-branches-delete"
+    "M"
+    ":git-branches-merge"
+    "p"
+    ":git-pull"
+    "P"
+    ":git-push"
+    "r"
+    ":git-branches-refresh"
+    "q"
+    ":git-branches-close"
+    "?"
+    ":git-branches-help"))
+
+(define XIT-BRANCH-KEYMAPS
+  (hash "normal" XIT-BRANCH-BUFFER-KEYS "select" XIT-BRANCH-BUFFER-KEYS))
+
+(define XIT-GRAPH-BUFFER-KEYS
+  (hash "r" ":git-graph-refresh" "q" ":git-graph-close"))
+
+(define XIT-GRAPH-KEYMAPS
+  (hash "normal" XIT-GRAPH-BUFFER-KEYS "select" XIT-GRAPH-BUFFER-KEYS))
+
+;; Esc is deliberately left native here: repeated Esc presses collapse
+;; selections and clear cursors, and must not abort the commit. Use q to abort.
+(define XIT-COMMIT-KEYMAPS
+  (hash
+    "normal"
+    (hash
+      "q"
+      ":git-commit-abort")))
+
+(define XIT-DIFF-KEYMAPS
+  (let ([keys
+          (hash
+            "q"
+            ":git-close"
+            "v"
+            ":git-diff-toggle-split"
+            "n"
+            ":git-conflict-next"
+            "p"
+            ":git-conflict-prev"
+            "O"
+            ":git-conflict-ours"
+            "T"
+            ":git-conflict-theirs"
+            "B"
+            ":git-conflict-both"
+            "s"
+            ":git-conflict-save")])
+    (hash "normal" keys "select" keys)))
+
 ;; Install a buffer-local keymap that inherits the current global keys. Called
 ;; when a xit buffer is created so the required keymaps work without any setup
 ;; in init.scm, while preserving keys like <space>g and normal navigation.
@@ -1020,13 +1135,58 @@
           (xit-error (hash-ref res 'stderr))))))
   void)
 
+;; Run a blocking remote operation off the editor thread. `git-remote-async!`
+;; calls back from its worker thread, so every Helix action (notifications and
+;; buffer refresh) is marshalled back with `hx.with-context`.
+(define (xit-remote! op-name start-msg done-msg args [reload-after? #false]
+         [fallback-on-failure? #false])
+  (unless *xit-dir*
+    (set! *xit-dir* (git-repo-root (get-helix-cwd))))
+  (cond
+    [(not *xit-dir*)
+      (xit-error "Not in a git repository")]
+    [*xit-remote-busy?*
+      (xit-error (string-append op-name " is already running"))]
+    [else
+      (set! *xit-remote-busy?* #true)
+      (xit-info start-msg)
+      (git-remote-async!
+        *xit-dir*
+        args
+        (lambda (res)
+          (hx.with-context
+            (lambda ()
+              (set! *xit-remote-busy?* #false)
+              (if (hash-ref res 'ok)
+                (begin
+                  (xit-info done-msg)
+                  (xit-refresh-open-buffers!)
+                  (when reload-after? (xit-reload-all!)))
+                (if fallback-on-failure?
+                  (begin
+                    (xit-info "Fetch unavailable; showing cached remote refs")
+                    (xit-refresh-open-buffers!))
+                  (let ([err (trim (hash-ref res 'stderr))]
+                        [out (trim (hash-ref res 'stdout))])
+                    (xit-error (if (string=? err "") out err)))))))))
+      void]))
+
+;; Fetch remote refs before rendering branch tracking information.
+(define (git-branches-fetch)
+  (xit-remote! "Fetch" "Fetching branches..." "Branches refreshed"
+    '("fetch" "--all" "--prune")
+    #false
+    #true))
+
 ;@doc
 ;; Open or focus the branch manager buffer
 (define (git-branches)
   (unless *xit-dir*
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
   (if *xit-dir*
-    (open-branch-buffer-for-dir *xit-dir*)
+    (begin
+      (open-branch-buffer-for-dir *xit-dir*)
+      (git-branches-fetch))
     (xit-error "Not in a git repository")))
 
 ;;@doc
@@ -1035,9 +1195,7 @@
   (unless *xit-dir*
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
   (if (branch-buffer-alive?)
-    (begin
-      (refresh-branch-buffer!)
-      (xit-info "Branches refreshed"))
+    (git-branches-fetch)
     (xit-error "No active branch buffer")))
 
 ;;@doc
@@ -1370,37 +1528,6 @@
         (xit-error (hash-ref res 'message))))
     (xit-error "Not in a git repository")))
 
-;; Run a blocking remote operation off the editor thread. `git-remote-async!`
-;; calls back from its worker thread, so every Helix action (notifications and
-;; buffer refresh) is marshalled back with `hx.with-context`.
-(define (xit-remote! op-name start-msg done-msg args [reload-after? #false])
-  (unless *xit-dir*
-    (set! *xit-dir* (git-repo-root (get-helix-cwd))))
-  (cond
-    [(not *xit-dir*)
-      (xit-error "Not in a git repository")]
-    [*xit-remote-busy?*
-      (xit-error (string-append op-name " is already running"))]
-    [else
-      (set! *xit-remote-busy?* #true)
-      (xit-info start-msg)
-      (git-remote-async!
-        *xit-dir*
-        args
-        (lambda (res)
-          (hx.with-context
-            (lambda ()
-              (set! *xit-remote-busy?* #false)
-              (if (hash-ref res 'ok)
-                (begin
-                  (xit-info done-msg)
-                  (xit-refresh-open-buffers!)
-                  (when reload-after? (xit-reload-all!)))
-                (let ([err (trim (hash-ref res 'stderr))]
-                      [out (trim (hash-ref res 'stdout))])
-                  (xit-error (if (string=? err "") out err))))))))
-      void]))
-
 ;;@doc
 ;; Push current branch to remote without blocking Helix.
 (define (git-push)
@@ -1498,121 +1625,6 @@
         (xit-info "No changes to apply")
         (xit-info (string-join (reverse summaries) ", ")))
       (refresh-git-buffer!))))
-
-;; =============================================================================
-;; Keymap Definition Hashes (Configurable)
-;; =============================================================================
-
-;; The same bindings are installed for normal and select mode: Helix uses a
-;; separate keymap once `v` starts a selection, so `s`, `u` and `D` must be
-;; present in both for the selection workflow to work.
-(define XIT-BUFFER-KEYS
-  (hash
-    "s"
-    ":git-stage"
-    "u"
-    ":git-unstage"
-    "D"
-    ":git-discard"
-    "ret"
-    ":git-fold-toggle"
-    "tab"
-    ":git-fold-toggle"
-    "o"
-    ":git-open"
-    "O"
-    ":git-resolve-ours"
-    "T"
-    ":git-resolve-theirs"
-    "M"
-    ":git-merge-continue"
-    "X"
-    ":git-merge-abort"
-    "c"
-    ":git-commit"
-    "C"
-    ":git-commit-amend"
-    "S"
-    ":git-stage-all"
-    "U"
-    ":git-unstage-all"
-    "P"
-    ":git-push"
-    "p"
-    ":git-pull"
-    "B"
-    ":git-branches"
-    "r"
-    ":git-refresh"
-    "q"
-    ":git-close"
-    "?"
-    ":git-help"))
-
-(define XIT-KEYMAPS
-  (hash "normal" XIT-BUFFER-KEYS "select" XIT-BUFFER-KEYS))
-
-(define XIT-BRANCH-BUFFER-KEYS
-  (hash
-    "ret"
-    ":git-branches-checkout"
-    "tab"
-    ":git-branches-diff"
-    "c"
-    ":git-branches-create"
-    "D"
-    ":git-branches-delete"
-    "M"
-    ":git-branches-merge"
-    "p"
-    ":git-pull"
-    "P"
-    ":git-push"
-    "r"
-    ":git-branches-refresh"
-    "q"
-    ":git-branches-close"
-    "?"
-    ":git-branches-help"))
-
-(define XIT-BRANCH-KEYMAPS
-  (hash "normal" XIT-BRANCH-BUFFER-KEYS "select" XIT-BRANCH-BUFFER-KEYS))
-
-(define XIT-GRAPH-BUFFER-KEYS
-  (hash "r" ":git-graph-refresh" "q" ":git-graph-close"))
-
-(define XIT-GRAPH-KEYMAPS
-  (hash "normal" XIT-GRAPH-BUFFER-KEYS "select" XIT-GRAPH-BUFFER-KEYS))
-
-;; Esc is deliberately left native here: repeated Esc presses collapse
-;; selections and clear cursors, and must not abort the commit. Use q to abort.
-(define XIT-COMMIT-KEYMAPS
-  (hash
-    "normal"
-    (hash
-      "q"
-      ":git-commit-abort")))
-
-(define XIT-DIFF-KEYMAPS
-  (let ([keys
-          (hash
-            "q"
-            ":git-close"
-            "v"
-            ":git-diff-toggle-split"
-            "n"
-            ":git-conflict-next"
-            "p"
-            ":git-conflict-prev"
-            "O"
-            ":git-conflict-ours"
-            "T"
-            ":git-conflict-theirs"
-            "B"
-            ":git-conflict-both"
-            "s"
-            ":git-conflict-save")])
-    (hash "normal" keys "select" keys)))
 
 ;; Git-like commit: :w on the commit editor saves the message file and commits.
 ;; Other saved files in the repo only trigger a silent status refresh.

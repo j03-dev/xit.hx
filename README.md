@@ -124,8 +124,12 @@ editor and status buffer. The staged diff sent to Git and the full diff in
 
 ### Branch manager
 
-`*git-branches*` lists every local branch with its upstream, ahead/behind
-counts, status, last commit and subject.
+`*git-branches*` lists local branches only. Rows show their upstream and
+ahead/behind counts (`↓N` / `need pull` when the branch is behind). Opening the
+manager or pressing `r` fetches and prunes remote refs in the background, then
+refreshes the counts and all open xit buffers; this never pulls or changes the
+working tree. If fetching fails (for example, while offline), cached upstream
+refs remain available and the manager stays usable.
 
 | Action | Key |
 |---|---|
@@ -135,7 +139,7 @@ counts, status, last commit and subject.
 | Delete selected branch | `D` |
 | Merge selected branch into current branch | `M` |
 | Pull / push | `p` / `P` |
-| Refresh / close / help | `r` / `q` / `?` |
+| Fetch and refresh / close / help | `r` / `q` / `?` |
 
 Delete and discard require typed confirmation before they run. Branch deletion
 uses `git branch -D`; deleting the current branch is still refused. Merging uses

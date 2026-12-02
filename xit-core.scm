@@ -926,6 +926,24 @@
                          (trim (list-ref parts 4)))])
                 (loop (cdr lines) (cons branch acc))))))))))
 
+(define (git-local-branch? dir name)
+  (hash-ref (git-exec dir
+             (list "show-ref" "--verify" "--quiet"
+               (string-append "refs/heads/" name)))
+    'ok))
+
+(define (git-local-tracking-branch dir remote-name)
+  (let* ([branches (git-branch-list dir)]
+         [matches
+           (filter
+             (lambda (branch)
+               (and (hash-ref branch 'upstream)
+                 (string=? (hash-ref branch 'upstream) remote-name)))
+             branches)])
+    (if (pair? matches)
+      (hash-ref (car matches) 'name)
+      #false)))
+
 (define (git-branch-create! dir name [start #false])
   (if (string=? (trim name) "")
     (hash 'success #false 'message "Branch name cannot be empty")
@@ -939,24 +957,41 @@
         (hash 'success #false 'message (hash-ref res 'stderr))))))
 
 (define (git-branch-checkout! dir name)
-  (let ([branch (hash-ref (git-head-info dir) 'branch)])
-    (if (string=? branch name)
-      (hash 'success #true 'message (string-append "Already on branch: " name))
-      (let ([res (git-exec dir (list "switch" "--" name))])
+  (let* ([branch (hash-ref (git-head-info dir) 'branch)]
+         [local? (git-local-branch? dir name)]
+         [tracking-name (if local? #false
+                         (git-local-tracking-branch dir name))]
+         [target-name (or tracking-name name)])
+    (if (string=? branch target-name)
+      (hash 'success #true 'message (string-append "Already on branch: " target-name))
+      (let ([res (git-exec dir
+                  (cond
+                    [local? (list "switch" "--" name)]
+                    [tracking-name (list "switch" "--" tracking-name)]
+                    [else (list "switch" "--track" name)]))])
         (if (hash-ref res 'ok)
           (hash 'success #true
             'message
-            (string-append "Switched to branch: " name))
+            (string-append
+              (cond
+                [local? "Switched to branch: "]
+                [tracking-name "Switched to tracking branch: "]
+                [else "Tracking remote branch: "])
+              target-name))
           (hash 'success #false 'message (hash-ref res 'stderr)))))))
 
 (define (git-branch-delete! dir name)
   (let ([branch (hash-ref (git-head-info dir) 'branch)])
-    (if (string=? branch name)
-      (hash 'success #false 'message "Cannot delete the current branch")
-      (let ([res (git-exec dir (list "branch" "-D" "--" name))])
-        (if (hash-ref res 'ok)
-          (hash 'success #true 'message (string-append "Deleted branch: " name))
-          (hash 'success #false 'message (hash-ref res 'stderr)))))))
+    (cond
+      [(not (git-local-branch? dir name))
+        (hash 'success #false 'message "Cannot delete a remote branch here")]
+      [(string=? branch name)
+        (hash 'success #false 'message "Cannot delete the current branch")]
+      [else
+        (let ([res (git-exec dir (list "branch" "-D" "--" name))])
+          (if (hash-ref res 'ok)
+            (hash 'success #true 'message (string-append "Deleted branch: " name))
+            (hash 'success #false 'message (hash-ref res 'stderr))))])))
 
 (define (git-branch-merge! dir name)
   (let ([res (git-exec dir
@@ -1320,8 +1355,8 @@
       (begin
         (emit! "Keys:    [ret] checkout  [tab] diff  [c] create  [M] merge")
         (emit! "Keys:    [D] delete  [p] pull  [P] push")
-        (emit! "Keys:    [r] refresh  [q] close  [?] hide help"))
-      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create  [D] delete  [M] merge  [?] help"))
+        (emit! "Keys:    [r] fetch / refresh  [q] close  [?] hide help"))
+      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create  [D] delete  [M] merge  [r] fetch / refresh  [?] help"))
     (emit! "")
     (emit! (string-append "Branches (" (number->string (length branches)) ")"))
     (let loop ([remaining branches]
