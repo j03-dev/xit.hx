@@ -169,19 +169,20 @@ using either key. Successful push/pull refreshes the counts; fetching never
 pulls automatically.
 
 Press `c` to open a source prompt. Start typing to filter the suggestions
-automatically; use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move,
-`enter` to select, and `esc` or `C-c` to cancel. `C-u` clears the filter.
-Sources include the selected local branch and cached remote-tracking refs;
-after selecting one, enter a name for the new local branch. A branch created
-from a remote ref tracks that ref. The source list uses cached refs, so no
-additional network request is needed and the workflow remains available
-offline.
+automatically; use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move.
+Press `enter` on a matching local source to enter a name for a new branch from
+the checked-out branch. Press `enter` on a remote ref to switch to its local
+tracking branch, creating it if needed, without another prompt. If the typed
+query matches no source, `enter` creates and switches to a branch with that name
+from the checked-out branch. Press `esc` or `C-c` to cancel; `C-u` clears the
+filter. The source list uses cached remote refs, so no additional network
+request is needed and the workflow remains available offline.
 
 | Action | Key |
 |---|---|
 | Check out branch | `ret` |
 | Diff current branch against selected (`current...selected`) | `tab` |
-| Choose a source and create/switch to a local branch | `c` |
+| Create from the checked-out branch or check out a remote branch | `c` |
 | Delete selected branch | `D` |
 | Merge selected branch into current branch | `M` |
 | Pull / push checked-out branch | `p` / `P` |

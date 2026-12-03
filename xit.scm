@@ -1474,38 +1474,43 @@
     (git-branches-fetch)
     (xit-error "No active branch buffer")))
 
+(define (git-branches-checkout-name! name)
+  (let ([res (git-branch-checkout! *xit-dir* name)])
+    (if (hash-ref res 'success)
+      (begin
+        (xit-info (hash-ref res 'message))
+        (xit-refresh-open-buffers!)
+        (xit-reload-all!))
+      (xit-error (hash-ref res 'message)))))
+
 ;;@doc
 ;; Check out the branch under the cursor
 (define (git-branches-checkout)
   (unless *xit-dir*
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
   (when *xit-dir*
-    (let* ([name (current-branch-buffer-name)]
-           [res (git-branch-checkout! *xit-dir* name)])
+    (git-branches-checkout-name! (current-branch-buffer-name)))
+  void)
+
+(define (git-branches-create-named! name start track?)
+  (when (and name (not (string=? (trim name) "")))
+    (let ([res (git-branch-create! *xit-dir* (trim name) start track?)])
       (if (hash-ref res 'success)
         (begin
           (xit-info (hash-ref res 'message))
           (xit-refresh-open-buffers!)
           (xit-reload-all!))
-        (xit-error (hash-ref res 'message)))))
-  void)
+        (xit-error (hash-ref res 'message))))))
 
 ;;@doc
-;; Prompt for a new local branch name from the selected start point
+;; Prompt for a new local branch name from the checked-out branch
 (define (git-branches-create-from! start track?)
   (xit-modal-input!
     " Create branch "
     (string-append "New branch from " start ": ")
     ""
     (lambda (name)
-      (when (and name (not (string=? (trim name) "")))
-        (let ([res (git-branch-create! *xit-dir* (trim name) start track?)])
-          (if (hash-ref res 'success)
-            (begin
-              (xit-info (hash-ref res 'message))
-              (xit-refresh-open-buffers!)
-              (xit-reload-all!))
-            (xit-error (hash-ref res 'message))))))))
+      (git-branches-create-named! name start track?))))
 
 ;; =============================================================================
 ;; Branch source picker
@@ -1617,9 +1622,11 @@
         (xit-branch-picker-dismiss!)
         (enqueue-thread-local-callback
           (lambda ()
-            (git-branches-create-from!
-              (hash-ref source 'start)
-              (hash-ref source 'track?))))))))
+            (let ([start (hash-ref source 'start)]
+                  [track? (hash-ref source 'track?)])
+              (if track?
+                (git-branches-checkout-name! start)
+                (git-branches-create-from! start track?)))))))))
 
 (define (xit-branch-picker-open! sources)
   (when *xit-branch-picker-open?*
@@ -1776,7 +1783,17 @@
           (begin
             (xit-branch-picker-select!)
             event-result/close)
-          event-result/consume)]
+          (let ([name (trim *xit-branch-picker-query*)])
+            (if (string=? name "")
+              event-result/consume
+              (begin
+                (xit-branch-picker-dismiss!)
+                (enqueue-thread-local-callback
+                  (lambda ()
+                    (git-branches-create-named! name
+                      (hash-ref (git-head-info *xit-dir*) 'branch)
+                      #false)))
+                event-result/close))))]
       [(or (key-event-down? event)
           (and (xit-branch-picker-ctrl? event) (equal? ch #\n)))
         (xit-branch-picker-move! 1)
@@ -1875,10 +1892,17 @@
         (xit-modal-truncate content (- width 2))
         text)
       (when (eq? *xit-modal-mode* 'confirm)
-        (let* ([button-width 8]
-               [buttons-width 19]
+        (let* ([visible-content-width
+                 (min (string-length content) (- width 2))]
+               [max-button-width (max 1 (quotient (- width 7) 2))]
+               [button-width
+                 (min max-button-width
+                   (max 8 (quotient visible-content-width 4)))]
+               [buttons-width (+ (* button-width 2) 3)]
                [button-x (+ x (quotient (- width buttons-width) 2))]
                [no-x (+ button-x button-width 3)]
+               [yes-label "Yes[y]"]
+               [no-label "No[n]"]
                [yes-style (if (= *xit-modal-confirm-index* 0)
                             selected-style
                             bg)]
@@ -1888,11 +1912,17 @@
           (buffer/clear-with frame
             (area button-x (+ y 2) button-width 1)
             yes-style)
-          (frame-set-string! frame button-x (+ y 2) " Yes[y] " yes-style)
+          (frame-set-string! frame
+            (+ button-x
+              (quotient (- button-width (string-length yes-label)) 2))
+            (+ y 2) yes-label yes-style)
           (buffer/clear-with frame
             (area no-x (+ y 2) button-width 1)
             no-style)
-          (frame-set-string! frame no-x (+ y 2) " No[n]  " no-style)))
+          (frame-set-string! frame
+            (+ no-x
+              (quotient (- button-width (string-length no-label)) 2))
+            (+ y 2) no-label no-style)))
       (when (eq? *xit-modal-mode* 'input)
         (frame-set-string! frame (+ x 1) (+ y 2)
           (xit-modal-truncate hint (- width 2))
@@ -1994,12 +2024,12 @@
   (xit-modal-open! 'confirm title label "" callback))
 
 ;;@doc
-;; Create a local branch from the selected local or cached remote branch
+;; Create from the checked-out branch or check out a cached remote branch
 (define (git-branches-create)
   (unless *xit-dir*
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
   (when *xit-dir*
-    (let* ([local-start (current-branch-buffer-name)]
+    (let* ([local-start (hash-ref (git-head-info *xit-dir*) 'branch)]
            [remote-starts (git-remote-branch-sources *xit-dir*)])
       (if (null? remote-starts)
         (git-branches-create-from! local-start #false)

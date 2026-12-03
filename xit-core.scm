@@ -1642,11 +1642,11 @@
     (emit! "")
     (if show-help?
       (begin
-        (emit! "Keys:    [ret] checkout  [tab] diff  [c] create from source  [M] merge")
+        (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / remote checkout  [M] merge")
         (emit! "Keys:    [D] delete  [p] pull checked-out branch  [P] push checked-out branch")
         (emit! "Counts:  ↑N commits to upload  ↓N commits to download (need push / need pull)")
         (emit! "Keys:    [r] fetch / refresh  [q] close  [?] hide help"))
-      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create from source  [D] delete  [M] merge  [r] fetch / refresh  [?] help"))
+      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / remote checkout  [D] delete  [M] merge  [r] fetch / refresh  [?] help"))
     (emit! "")
     (emit! (string-append "Branches (" (number->string (length branches)) ")"))
     (let loop ([remaining branches]
