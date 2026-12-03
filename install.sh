@@ -44,6 +44,8 @@ fi
 mkdir -p "$COG_DIR"
 cp "$SCRIPT_DIR/xit.scm" "$COG_DIR/xit.scm"
 cp "$SCRIPT_DIR/xit-core.scm" "$COG_DIR/xit-core.scm"
+rm -rf "$COG_DIR/xit"
+cp -R "$SCRIPT_DIR/xit" "$COG_DIR/xit"
 cp "$SCRIPT_DIR/cog.scm" "$COG_DIR/cog.scm"
 cp "$SCRIPT_DIR/README.md" "$COG_DIR/README.md"
 
