@@ -252,7 +252,7 @@
 (define *xit-branch-picker-query* "")
 (define *xit-branch-picker-open?* #false)
 (define XIT-BRANCH-PICKER-COMPONENT-NAME "xit-branch-source-picker")
-(define XIT-BRANCH-PICKER-MAX-ROWS 12)
+(define XIT-BRANCH-PICKER-MAX-ROWS 8)
 (struct XitBranchPickerState ())
 (struct XitBranchPickerLayout
   (x y width height visible selected start count filtered footer input-prefix
@@ -262,6 +262,8 @@
 (define *xit-modal-title* "")
 (define *xit-modal-label* "")
 (define *xit-modal-buffer* "")
+(define *xit-modal-width* 36)
+(define *xit-modal-confirm-index* 1)
 (define *xit-modal-callback* #false)
 (define XIT-MODAL-COMPONENT-NAME "xit-modal")
 (struct XitModalState ())
@@ -1643,9 +1645,10 @@
 (define (xit-branch-picker-layout rect)
   (let* ([filtered (xit-branch-picker-filtered-sources)]
          [count (length filtered)]
+         [source-count (length *xit-branch-picker-sources*)]
          [max-rows (max 1 (min XIT-BRANCH-PICKER-MAX-ROWS
                            (- (area-height rect) 4)))]
-         [visible (max 1 (min count max-rows))]
+         [visible (max 1 (min source-count max-rows))]
          [selected (if (= count 0)
                     -1
                     (max 0 (min *xit-branch-picker-index* (- count 1))))]
@@ -1656,10 +1659,9 @@
          [label-width
            (xit-branch-picker-max-label-width *xit-branch-picker-sources*)]
          [footer-base
-           "type to filter  tab/⇧tab move  enter select  esc cancel"]
+           "type filter  tab move  enter select  esc"]
          [footer
            (cond
-             [(= count 0) (string-append footer-base "  no matches")]
              [(> count visible)
                (string-append footer-base "  "
                  (number->string (+ selected 1))
@@ -1670,9 +1672,10 @@
          [width
            (max 6
              (min available-width
-               (max 34
-                 (+ label-width 6)
-                 (+ (string-length footer) 4))))]
+               (min 48
+                 (max 34
+                   (+ label-width 6)
+                   (+ (string-length footer-base) 12)))))]
          [height (+ visible 4)]
          [x (+ (area-x rect)
              (max 0 (quotient (- (area-width rect) width) 2)))]
@@ -1709,8 +1712,7 @@
            [bg (theme-scope-ref "ui.menu")]
            [text (theme-scope-ref "ui.text")]
            [selected-style (theme-scope-ref "ui.menu.selected")]
-           [border-style (theme-scope-ref "ui.window")]
-           [dim (style-with-dim text)])
+           [border-style (theme-scope-ref "ui.window")])
       (buffer/clear-with frame (area x y width height) bg)
       (block/render frame (area x y width height)
         (make-block bg border-style "all" "rounded"))
@@ -1726,24 +1728,25 @@
       (if (= count 0)
         (frame-set-string! frame (+ x 1) (+ y 2)
           "(no matches)"
-          dim)
+          text)
         (let loop ([row 0])
           (when (< row visible)
-            (let* ([source (list-ref filtered (+ start row))]
-                   [label (hash-ref source 'label)]
-                   [is-selected (equal? (+ start row) selected)]
-                   [prefix (if is-selected "> " "  ")]
-                   [line (string-append prefix
-                          (xit-branch-picker-truncate label (- width 4)))]
-                   [row-style (if is-selected selected-style text)])
-              (buffer/clear-with frame
-                (area (+ x 1) (+ y 2 row) (- width 2) 1)
-                row-style)
-              (frame-set-string! frame (+ x 1) (+ y 2 row) line row-style)
-              (loop (+ row 1))))))
+            (when (< (+ start row) count)
+              (let* ([source (list-ref filtered (+ start row))]
+                     [label (hash-ref source 'label)]
+                     [is-selected (equal? (+ start row) selected)]
+                     [prefix (if is-selected "> " "  ")]
+                     [line (string-append prefix
+                            (xit-branch-picker-truncate label (- width 4)))]
+                     [row-style (if is-selected selected-style text)])
+                (buffer/clear-with frame
+                  (area (+ x 1) (+ y 2 row) (- width 2) 1)
+                  row-style)
+                (frame-set-string! frame (+ x 1) (+ y 2 row) line row-style)))
+            (loop (+ row 1)))))
       (frame-set-string! frame (+ x 1) (+ y visible 2)
         (xit-branch-picker-truncate footer (- width 2))
-        dim))))
+        text))))
 
 (define (xit-branch-picker-cursor state rect)
   (if (xit-branch-picker-render-ready? rect)
@@ -1830,14 +1833,13 @@
                     (string-append *xit-modal-label* *xit-modal-buffer*)
                     *xit-modal-label*)]
          [hint (if input?
-                 "enter confirm  esc cancel  C-u clear"
-                 "[y] confirm  [n] cancel")]
+                 "enter ok  esc cancel  C-u clear"
+                 "")]
          [available-width (max 10 (- (area-width rect) 4))]
          [width
            (max 10
              (min available-width
-               (max 44
-                 (+ (string-length content) 4)
+               (max *xit-modal-width*
                  (+ (string-length hint) 4))))]
          [height 4]
          [x (+ (area-x rect)
@@ -1847,7 +1849,8 @@
     (XitModalLayout x y width height content hint)))
 
 (define (xit-modal-render state rect frame)
-  (when (and (>= (area-width rect) 12) (>= (area-height rect) 4))
+  (when (and (>= (area-width rect) 12)
+          (>= (area-height rect) 4))
     (let* ([layout (xit-modal-layout rect)]
            [x (XitModalLayout-x layout)]
            [y (XitModalLayout-y layout)]
@@ -1857,8 +1860,8 @@
            [hint (XitModalLayout-hint layout)]
            [bg (theme-scope-ref "ui.menu")]
            [text (theme-scope-ref "ui.text")]
-           [border-style (theme-scope-ref "ui.window")]
-           [dim (style-with-dim text)])
+           [selected-style (theme-scope-ref "ui.menu.selected")]
+           [border-style (theme-scope-ref "ui.window")])
       (buffer/clear-with frame (area x y width height) bg)
       (block/render frame (area x y width height)
         (make-block bg border-style "all" "rounded"))
@@ -1871,9 +1874,29 @@
       (frame-set-string! frame (+ x 1) (+ y 1)
         (xit-modal-truncate content (- width 2))
         text)
-      (frame-set-string! frame (+ x 1) (+ y 2)
-        (xit-modal-truncate hint (- width 2))
-        dim))))
+      (when (eq? *xit-modal-mode* 'confirm)
+        (let* ([button-width 8]
+               [buttons-width 19]
+               [button-x (+ x (quotient (- width buttons-width) 2))]
+               [no-x (+ button-x button-width 3)]
+               [yes-style (if (= *xit-modal-confirm-index* 0)
+                            selected-style
+                            bg)]
+               [no-style (if (= *xit-modal-confirm-index* 1)
+                           selected-style
+                           bg)])
+          (buffer/clear-with frame
+            (area button-x (+ y 2) button-width 1)
+            yes-style)
+          (frame-set-string! frame button-x (+ y 2) " Yes[y] " yes-style)
+          (buffer/clear-with frame
+            (area no-x (+ y 2) button-width 1)
+            no-style)
+          (frame-set-string! frame no-x (+ y 2) " No[n]  " no-style)))
+      (when (eq? *xit-modal-mode* 'input)
+        (frame-set-string! frame (+ x 1) (+ y 2)
+          (xit-modal-truncate hint (- width 2))
+          text)))))
 
 (define (xit-modal-cursor state rect)
   (if (eq? *xit-modal-mode* 'input)
@@ -1900,12 +1923,24 @@
       [(mouse-event? event) event-result/consume]
       [(eq? *xit-modal-mode* 'confirm)
         (cond
-          [(or (key-event-enter? event)
-               (and (char? ch) (or (char=? ch #\y) (char=? ch #\Y))))
+          [(key-event-enter? event)
+            (xit-modal-finish! (= *xit-modal-confirm-index* 0))
+            event-result/close]
+          [(and (char? ch) (or (char=? ch #\y) (char=? ch #\Y)))
             (xit-modal-finish! #true)
             event-result/close]
+          [(and (char? ch) (or (char=? ch #\n) (char=? ch #\N)))
+            (xit-modal-finish! #false)
+            event-result/close]
+          [(or (key-event-left? event)
+               (key-event-right? event)
+               (key-event-up? event)
+               (key-event-down? event)
+               (key-event-tab? event))
+            (set! *xit-modal-confirm-index*
+              (- 1 *xit-modal-confirm-index*))
+            event-result/consume]
           [(or (key-event-escape? event)
-               (and (char? ch) (or (char=? ch #\n) (char=? ch #\N)))
                (and (xit-branch-picker-ctrl? event) (equal? ch #\c)))
             (xit-modal-finish! #false)
             event-result/close]
@@ -1940,6 +1975,9 @@
   (set! *xit-modal-title* title)
   (set! *xit-modal-label* label)
   (set! *xit-modal-buffer* initial)
+  (set! *xit-modal-width*
+    (max 36 (+ (string-length (string-append label initial)) 4)))
+  (set! *xit-modal-confirm-index* 1)
   (set! *xit-modal-callback* callback)
   (push-component!
     (new-component! XIT-MODAL-COMPONENT-NAME
