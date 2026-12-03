@@ -8,19 +8,21 @@ A Helix-native Git UI written in Steel Scheme.
 
 ## Install
 
-Requires Helix with Steel scripting support, `git`, `bash`, `python3`, and a C
-compiler (`cc`, or set `CC=gcc` / `CC=clang`).
+Requires Helix with Steel scripting support and Forge, `git`, `bash`, `python3`,
+and a C compiler (`cc`, or set `CC=gcc` / `CC=clang`).
 
 ```bash
 git clone https://github.com/j03-dev/xit.hx.git
 cd xit.hx
+forge install .
 ./install.sh
 ```
 
-The installer copies `xit.scm` and its Git layer `xit-core.scm` into your Steel
-cogs, installs `notify.hx`, the `xit` query, language registration, and builds
-the grammar. You only require `xit.scm`; the core module is loaded from the same
-directory automatically. It does not edit Helix source. Restart Helix after
+`forge install .` installs the Steel plugin. `install.sh` synchronizes
+`xit.scm`, `xit-core.scm`, and the focused UI modules in `xit/` into your Steel
+cogs, installs `notify.hx`, the `xit` query and language registration, and builds
+the grammar. You only require `xit.scm`; the core and UI modules are loaded from
+the cog automatically. It does not edit Helix source. Restart Helix after
 installing.
 
 ## Helix config
@@ -63,6 +65,11 @@ handled literally, so no manual quoting is needed.
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
+
+The public commands are `:Git` (including its `diff`, `branches`, and `graph`
+subcommands), `:git-diff`, and `:git-diff-selection`. Buffer keymaps call the
+internal `:xit-ui-action` dispatcher; the individual UI handlers are not
+provided as separate commands.
 
 The status buffer refreshes automatically and silently when a file in the repo
 is saved or when Helix regains focus. Press `r` for a manual refresh with a
@@ -214,10 +221,13 @@ Applied automatically:
 ## Verify
 
 ```bash
+./tests/run.sh
 hx --health xit
 ```
 
-You should see `Tree-sitter parser: ✓` and `Highlight queries: ✓`.
+The regression suite uses isolated temporary Git repositories and a local bare
+remote. In the Helix health output, you should see `Tree-sitter parser: ✓` and
+`Highlight queries: ✓`.
 
 ## Update
 
