@@ -24,6 +24,13 @@ module.exports = grammar({
           $.commit,
           $.graph_rail_line,
           $.branch_line,
+          $.conflict_header,
+          $.conflict_label,
+          $.conflict_head_marker,
+          $.conflict_incoming_marker,
+          $.conflict_separator,
+          $.conflict_add,
+          $.conflict_del,
           $.message_line
         )
       ),
@@ -116,6 +123,14 @@ module.exports = grammar({
 
     branch_line: () =>
       token(prec(3, /(\*|  )[^\n\r]* ↑[0-9]+ ↓[0-9]+ [^\n\r]*/)),
+
+    conflict_header: () => token(prec(6, /#[^\n\r]*/)),
+    conflict_label: () => token(prec(6, /@@[^\n\r]*/)),
+    conflict_head_marker: () => token(prec(6, /<<<<[^\n\r]*/)),
+    conflict_incoming_marker: () => token(prec(6, />>>>[^\n\r]*/)),
+    conflict_separator: () => token(prec(6, /=======[^\n\r]*/)),
+    conflict_add: () => token(prec(6, /\+[^\n\r]*/)),
+    conflict_del: () => token(prec(6, /-[^\n\r]*/)),
 
     message_line: () => token(prec(-1, /[^ \n\r][^\n\r]*/)),
   },

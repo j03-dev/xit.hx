@@ -34,10 +34,14 @@
   git-push!
   git-pull!
   git-branch-list
+  git-remote-branch-sources
+  git-local-branch?
   git-branch-create!
   git-branch-checkout!
   git-branch-delete!
+  git-branch-rename!
   git-branch-merge!
+  git-commit-reword!
   git-merge-in-progress?
   git-merge-branch-name
   git-merge-continue!
@@ -47,6 +51,8 @@
   split-diff-columns
   format-conflict-diff
   git-branch-diff
+  commit-hash-from-line
+  commit-subject-from-line
   commit-display-lines
   commits-display-lines
   format-branch-buffer
@@ -205,12 +211,19 @@
             [else (loop (+ i 1))])))
       "")))
 
-;; Execute a git command in the given directory
-(define (git-exec dir args)
-  (let ([proc (~> (command "git" (cons "-C" (cons dir args)))
-               with-stdout-piped
-               with-stderr-piped
-               spawn-process)])
+;; Execute a git command in the given directory. ENV is an optional list of
+;; (name . value) pairs applied to the spawned process only.
+(define (git-exec dir args [env '()])
+  (let* ([cmd
+           (foldl
+             (lambda (pair command-value)
+               (with-env-var command-value (car pair) (cdr pair)))
+             (command "git" (cons "-C" (cons dir args)))
+             env)]
+         [proc (~> cmd
+                with-stdout-piped
+                with-stderr-piped
+                spawn-process)])
     (if (Ok? proc)
       (let* ([child (Ok->value proc)]
              [out-p (child-stdout child)]
@@ -867,7 +880,11 @@
                fs
                "%(subject)")]
          [res (git-exec dir
-               (list "for-each-ref" (string-append "--format=" fmt) "refs/heads"))])
+               (list "for-each-ref"
+                 "--sort=refname"
+                 "--sort=-committerdate"
+                 (string-append "--format=" fmt)
+                 "refs/heads"))])
     (if (not (hash-ref res 'ok))
       '()
       (let loop ([lines (filter (lambda (l) (> (string-length l) 0))
@@ -926,12 +943,54 @@
                          (trim (list-ref parts 4)))])
                 (loop (cdr lines) (cons branch acc))))))))))
 
-(define (git-branch-create! dir name [start #false])
+(define (git-remote-branch-sources dir)
+  (let* ([fs (string (integer->char 31))]
+         [fmt (string-append "%(refname:short)" fs "%(symref)")]
+         [res (git-exec dir
+               (list "for-each-ref" (string-append "--format=" fmt)
+                 "refs/remotes"))])
+    (if (not (hash-ref res 'ok))
+      '()
+      (let loop ([lines (filter (lambda (line) (> (string-length line) 0))
+                         (split-many (hash-ref res 'stdout) "\n"))]
+                 [acc '()])
+        (if (null? lines)
+          (reverse acc)
+          (let ([parts (split-many (car lines) fs)])
+            (if (< (length parts) 2)
+              (loop (cdr lines) acc)
+              (let ([name (trim (list-ref parts 0))]
+                    [symref (trim (list-ref parts 1))])
+                (if (string=? symref "")
+                  (loop (cdr lines) (cons name acc))
+                  (loop (cdr lines) acc))))))))))
+
+(define (git-local-branch? dir name)
+  (hash-ref (git-exec dir
+             (list "show-ref" "--verify" "--quiet"
+               (string-append "refs/heads/" name)))
+    'ok))
+
+(define (git-local-tracking-branch dir remote-name)
+  (let* ([branches (git-branch-list dir)]
+         [matches
+           (filter
+             (lambda (branch)
+               (and (hash-ref branch 'upstream)
+                 (string=? (hash-ref branch 'upstream) remote-name)))
+             branches)])
+    (if (pair? matches)
+      (hash-ref (car matches) 'name)
+      #false)))
+
+(define (git-branch-create! dir name [start #false] [track? #false])
   (if (string=? (trim name) "")
     (hash 'success #false 'message "Branch name cannot be empty")
-    (let ([res (if start
-                (git-exec dir (list "switch" "-c" name start))
-                (git-exec dir (list "switch" "-c" name)))])
+    (let ([res (cond
+                [(and start track?)
+                  (git-exec dir (list "switch" "--track" "-c" name start))]
+                [start (git-exec dir (list "switch" "-c" name start))]
+                [else (git-exec dir (list "switch" "-c" name))])])
       (if (hash-ref res 'ok)
         (hash 'success #true
           'message
@@ -939,24 +998,58 @@
         (hash 'success #false 'message (hash-ref res 'stderr))))))
 
 (define (git-branch-checkout! dir name)
-  (let ([branch (hash-ref (git-head-info dir) 'branch)])
-    (if (string=? branch name)
-      (hash 'success #true 'message (string-append "Already on branch: " name))
-      (let ([res (git-exec dir (list "switch" "--" name))])
+  (let* ([branch (hash-ref (git-head-info dir) 'branch)]
+         [local? (git-local-branch? dir name)]
+         [tracking-name (if local? #false
+                         (git-local-tracking-branch dir name))]
+         [target-name (or tracking-name name)])
+    (if (string=? branch target-name)
+      (hash 'success #true 'message (string-append "Already on branch: " target-name))
+      (let ([res (git-exec dir
+                  (cond
+                    [local? (list "switch" "--" name)]
+                    [tracking-name (list "switch" "--" tracking-name)]
+                    [else (list "switch" "--track" name)]))])
         (if (hash-ref res 'ok)
           (hash 'success #true
             'message
-            (string-append "Switched to branch: " name))
+            (string-append
+              (cond
+                [local? "Switched to branch: "]
+                [tracking-name "Switched to tracking branch: "]
+                [else "Tracking remote branch: "])
+              target-name))
           (hash 'success #false 'message (hash-ref res 'stderr)))))))
 
 (define (git-branch-delete! dir name)
   (let ([branch (hash-ref (git-head-info dir) 'branch)])
-    (if (string=? branch name)
-      (hash 'success #false 'message "Cannot delete the current branch")
-      (let ([res (git-exec dir (list "branch" "-D" "--" name))])
-        (if (hash-ref res 'ok)
-          (hash 'success #true 'message (string-append "Deleted branch: " name))
-          (hash 'success #false 'message (hash-ref res 'stderr)))))))
+    (cond
+      [(not (git-local-branch? dir name))
+        (hash 'success #false 'message "Cannot delete a remote branch here")]
+      [(string=? branch name)
+        (hash 'success #false 'message "Cannot delete the current branch")]
+      [else
+        (let ([res (git-exec dir (list "branch" "-D" "--" name))])
+          (if (hash-ref res 'ok)
+            (hash 'success #true 'message (string-append "Deleted branch: " name))
+            (hash 'success #false 'message (hash-ref res 'stderr))))])))
+
+(define (git-branch-rename! dir old-name new-name)
+  (let ([new-name (trim new-name)])
+    (cond
+      [(string=? new-name "")
+        (hash 'success #false 'message "Branch name cannot be empty")]
+      [(not (git-local-branch? dir old-name))
+        (hash 'success #false 'message "Cannot rename a remote branch here")]
+      [(string=? old-name new-name)
+        (hash 'success #true 'message "Branch name unchanged")]
+      [else
+        (let ([res (git-exec dir (list "branch" "-m" "--" old-name new-name))])
+          (if (hash-ref res 'ok)
+            (hash 'success #true
+              'message
+              (string-append "Renamed branch: " old-name " -> " new-name))
+            (hash 'success #false 'message (hash-ref res 'stderr))))])))
 
 (define (git-branch-merge! dir name)
   (let ([res (git-exec dir
@@ -1000,6 +1093,164 @@
 
 (define (git-merge-abort! dir)
   (git-exec dir '("merge" "--abort")))
+
+;; =============================================================================
+;; Commit message rewriting
+;; =============================================================================
+
+(define (git-head-hash dir)
+  (let ([res (git-exec dir '("rev-parse" "--verify" "HEAD"))])
+    (if (hash-ref res 'ok)
+      (trim (hash-ref res 'stdout))
+      #false)))
+
+;; Resolve a path inside the repository's git directory (works in worktrees).
+(define (git-internal-path dir name)
+  (let* ([res (git-exec dir
+               (list "rev-parse" "--path-format=absolute" "--git-path" name))]
+         [out (trim (hash-ref res 'stdout))])
+    (if (and (hash-ref res 'ok) (> (string-length out) 0))
+      out
+      (path-join dir (path-join ".git" name)))))
+
+(define (write-text-file! path text)
+  (when (path-exists? path)
+    (delete-file! path))
+  (call-with-output-file path
+    (lambda (out) (display text out)))
+  void)
+
+(define (git-reword-message-editor-script)
+  (string-append
+    "#!/bin/sh\n"
+    "cp \"$XIT_REWORD_MESSAGE_FILE\" \"$1\"\n"))
+
+(define (git-commit-rewrite-head! dir message)
+  (let* ([msg-path (git-internal-path dir "xit-reword-message-editor.sh")]
+         [message-path (git-internal-path dir "xit-reword-message.txt")]
+         [env (list
+               (cons "GIT_EDITOR" (string-append "sh " msg-path))
+               (cons "XIT_REWORD_MESSAGE_FILE" message-path))]
+         [res
+           (begin
+             (write-text-file! msg-path (git-reword-message-editor-script))
+             (write-text-file! message-path message)
+             (git-exec dir
+               '("commit" "--amend" "--only" "--no-verify" "--allow-empty"
+                  "--cleanup=verbatim")
+               env))])
+    (with-handler (lambda (_) void)
+      (when (path-exists? msg-path) (delete-file! msg-path))
+      (when (path-exists? message-path) (delete-file! message-path)))
+    (if (hash-ref res 'ok)
+      (hash 'success #true
+        'message
+        (string-append "Reworded commit: " (git-commit-message-subject message)))
+      (hash 'success #false 'message (trim (hash-ref res 'stderr))))))
+
+(define (git-commit-rewrite-rebase! dir target message)
+  (let* ([seq-path (git-internal-path dir "xit-reword-sequence-editor.sh")]
+         [msg-path (git-internal-path dir "xit-reword-message-editor.sh")]
+         [message-path (git-internal-path dir "xit-reword-message.txt")]
+         [seq-script
+           (string-append
+             "#!/bin/sh\n"
+             "awk -v target=\"$XIT_REWORD_TARGET\" '\n"
+             "  BEGIN { done = 0 }\n"
+             "  !done && $1 == \"pick\" && (index(target, $2) == 1 || index($2, target) == 1) { $1 = \"reword\"; done = 1 }\n"
+             "  { print }\n"
+             "' \"$1\" > \"$1.xit\" && mv \"$1.xit\" \"$1\"\n")]
+         [msg-script (git-reword-message-editor-script)]
+         [parent (git-exec dir
+                  (list "rev-parse" "--verify" (string-append target "^")))]
+         [args (if (hash-ref parent 'ok)
+                (list "-c" "commit.cleanup=verbatim" "rebase" "-i"
+                  (string-append target "^"))
+                (list "-c" "commit.cleanup=verbatim" "rebase" "-i" "--root"))]
+         [env (list
+               (cons "GIT_SEQUENCE_EDITOR" (string-append "sh " seq-path))
+               (cons "GIT_EDITOR" (string-append "sh " msg-path))
+               (cons "XIT_REWORD_TARGET" target)
+               (cons "XIT_REWORD_MESSAGE_FILE" message-path))]
+         [res
+           (begin
+             (write-text-file! seq-path seq-script)
+             (write-text-file! msg-path msg-script)
+             (write-text-file! message-path message)
+             (git-exec dir args env))])
+    (with-handler (lambda (_) void)
+      (when (path-exists? seq-path) (delete-file! seq-path))
+      (when (path-exists? msg-path) (delete-file! msg-path))
+      (when (path-exists? message-path) (delete-file! message-path)))
+    (if (hash-ref res 'ok)
+      (hash 'success #true
+        'message
+        (string-append "Reworded commit: " (git-commit-message-subject message)))
+      (let* ([err (trim (hash-ref res 'stderr))]
+             [rebase-active?
+               (or (path-exists? (git-internal-path dir "rebase-merge"))
+                 (path-exists? (git-internal-path dir "rebase-apply")))])
+        (when rebase-active?
+          (git-exec dir '("rebase" "--abort")))
+        (hash 'success #false
+          'message
+          (string-append
+            (if (string=? err "") "Reword failed" err)
+            (if rebase-active? " (rebase aborted)" "")))))))
+
+;; Reword the complete message of a commit. HEAD is amended directly. Older
+;; commits are reworded with an interactive rebase, but only when they are
+;; linear commits on the current branch: rebasing across merges or across
+;; another branch's history could silently drop or duplicate work.
+(define (git-commit-message-subject message)
+  (let ([lines (split-many message "\n")])
+    (if (pair? lines) (trim (car lines)) "")))
+
+(define (git-commit-reword! dir commit-hash message)
+  (let ([new-subject (git-commit-message-subject message)]
+        [target (trim commit-hash)])
+    (cond
+      [(string=? new-subject "")
+        (hash 'success #false 'message "Commit subject cannot be empty")]
+      [(string=? target "")
+        (hash 'success #false 'message "No commit selected")]
+      [else
+        (let ([exists (git-exec dir
+                       (list "cat-file" "-e" (string-append target "^{commit}")))])
+          (if (not (hash-ref exists 'ok))
+            (hash 'success #false
+              'message
+              (string-append "Commit not found: " target))
+            (let ([head (git-head-hash dir)])
+              (if (and head
+                   (or (string=? head target)
+                     (starts-with? head target)
+                     (starts-with? target head)))
+                (git-commit-rewrite-head! dir message)
+                (let* ([parents-res (git-exec dir
+                                     (list "rev-list" "--parents" "-n" "1"
+                                       target))]
+                       [parents (if (hash-ref parents-res 'ok)
+                                 (split-whitespace
+                                   (trim (hash-ref parents-res 'stdout)))
+                                 '())]
+                       [ancestor? (hash-ref (git-exec dir
+                                             (list "merge-base"
+                                               "--is-ancestor"
+                                               target
+                                               "HEAD"))
+                                   'ok)])
+                  (cond
+                    [(> (length parents) 2)
+                      (hash 'success #false
+                        'message
+                        "Cannot reword a merge commit")]
+                    [(not ancestor?)
+                      (hash 'success #false
+                        'message
+                        "Cannot reword a commit from another branch; check out its branch first")]
+                    [else
+                      (git-commit-rewrite-rebase! dir target message)]))))))])))
 
 ;; Conflict blocks are the regions between <<<<<<< and >>>>>>> markers.
 (define (chosen-conflict-lines choice ours theirs)
@@ -1085,7 +1336,8 @@
 (define (split-diff-columns text)
   (let loop ([lines (split-many text "\n")]
              [left '()]
-             [right '()])
+             [right '()]
+             [side 'none])
     (cond
       [(null? lines)
         (let* ([old-lines (reverse left)]
@@ -1106,36 +1358,85 @@
                 (starts-with? line "--- ")
                 (starts-with? line "+++ ")
                 (starts-with? line "\\ No newline"))
-              (loop (cdr lines) left right)]
+              (loop (cdr lines) left right side)]
+            [(starts-with? line "<<<< ")
+              (loop (cdr lines) (cons line left) right 'ours)]
+            [(starts-with? line "=======")
+              (loop (cdr lines) (cons line left) (cons line right) 'theirs)]
+            [(starts-with? line ">>>> ")
+              (loop (cdr lines) left (cons line right) 'none)]
             [(starts-with? line "@@")
-              (loop (cdr lines) (cons line left) (cons line right))]
+              (loop (cdr lines) (cons line left) (cons line right) 'none)]
             ;; Keep the +/- markers so the diff grammar still colors both sides.
             [(starts-with? line "+")
-              (loop (cdr lines) left (cons line right))]
+              (loop (cdr lines) left (cons line right) 'theirs)]
             [(starts-with? line "-")
-              (loop (cdr lines) (cons line left) right)]
+              (loop (cdr lines) (cons line left) right 'ours)]
+            [(eq? side 'ours)
+              (loop (cdr lines) (cons line left) right side)]
+            [(eq? side 'theirs)
+              (loop (cdr lines) left (cons line right) side)]
             [else
-              (loop (cdr lines) (cons line left) (cons line right))]))])))
+              (loop (cdr lines) (cons line left) (cons line right) side)]))])))
 
-(define (conflict-choice-word choice)
+(define (conflict-choice-word choice [head-label "HEAD"] [incoming-label "incoming"])
   (cond
-    [(eq? choice 'ours) "ours"]
-    [(eq? choice 'theirs) "theirs"]
-    [(eq? choice 'both) "both"]
+    [(eq? choice 'ours) head-label]
+    [(eq? choice 'theirs) incoming-label]
+    [(eq? choice 'both) (string-append head-label " + " incoming-label)]
     [else "unresolved"]))
 
-(define (format-conflict-diff path blocks choices index)
-  (let* ([header
-           (list
-             (string-append "# Conflict: " path)
-             "# [n/p] block  [O] ours  [T] theirs  [B] both  [s] save + stage  [v] split view")]
-         [total (length blocks)])
+(define (resolved-conflict-lines choice block)
+  (chosen-conflict-lines choice
+    (reverse (split-many (hash-ref block 'ours) "\n"))
+    (reverse (split-many (hash-ref block 'theirs) "\n"))))
+
+(define (list-take n xs)
+  (if (or (= n 0) (null? xs))
+    '()
+    (cons (car xs) (list-take (- n 1) (cdr xs)))))
+
+(define (list-drop n xs)
+  (if (or (= n 0) (null? xs))
+    xs
+    (list-drop (- n 1) (cdr xs))))
+
+(define (conflict-before-lines text block [radius 2])
+  (let* ([lines (split-many text "\n")]
+         [start (hash-ref block 'start)]
+         [from (if (>= start radius) (- start radius) 0)])
+    (list-take (- start from) (list-drop from lines))))
+
+(define (conflict-after-lines text block [radius 2])
+  (let* ([lines (split-many text "\n")]
+         [end (hash-ref block 'end)])
+    (list-take radius (list-drop (+ end 1) lines))))
+
+(define (format-conflict-diff path blocks choices index [head-label "HEAD"] [incoming-label "incoming"] [text ""])
+  (let* ([total (length blocks)]
+         [resolved (length (filter (lambda (c) c) choices))]
+         [all-resolved? (= resolved total)]
+         [header
+           (append
+             (list
+               (string-append "# Conflict: " path)
+               (string-append "# HEAD: " head-label "   Incoming: " incoming-label)
+               (string-append "# Resolved "
+                 (number->string resolved)
+                 "/"
+                 (number->string total)
+                 "  [s] accept  [u] reopen  [n/p] blocks  [S] save  [v] split"))
+             (if all-resolved?
+               (list "# All conflicts resolved - press S to save + stage")
+               '()))])
     (let loop ([blocks blocks] [i 0] [body '()])
       (if (null? blocks)
         (string-join (append header (reverse body)) "\n")
         (let* ([block (car blocks)]
                [choice (if (< i (length choices)) (list-ref choices i) #false)]
                [marker (if (= i index) " <<" "")]
+               [before (conflict-before-lines text block)]
+               [after (conflict-after-lines text block)]
                [label
                  (string-append
                    "@@ conflict "
@@ -1143,17 +1444,29 @@
                    " of "
                    (number->string total)
                    " ["
-                   (conflict-choice-word choice)
+                   (conflict-choice-word choice head-label incoming-label)
                    "]"
                    marker
                    " @@")]
-               [ours
-                 (map (lambda (line) (string-append "-" line))
-                   (split-many (hash-ref block 'ours) "\n"))]
-               [theirs
-                 (map (lambda (line) (string-append "+" line))
-                   (split-many (hash-ref block 'theirs) "\n"))]
-               [chunk (append (list label) ours theirs)])
+               [chunk
+                 (if choice
+                   (append
+                     (list label)
+                     before
+                     (resolved-conflict-lines choice block)
+                     after
+                     (if (= i index) (list "# [u] reopen this block") '()))
+                   (append
+                     (list label)
+                     before
+                     (cons "<<<< HEAD"
+                       (append
+                         (split-many (hash-ref block 'ours) "\n")
+                         (cons "======="
+                           (append
+                             (split-many (hash-ref block 'theirs) "\n")
+                             (cons (string-append ">>>> " incoming-label)
+                               after)))))))])
           (loop (cdr blocks) (+ i 1) (append (reverse chunk) body)))))))
 
 (define (git-branch-diff dir current selected)
@@ -1177,6 +1490,16 @@
         status)
       (string-append branch " (" status ")"))))
 
+(define (read-text-file-safe path)
+  (with-handler (lambda (_) "")
+    (call-with-input-file path
+      (lambda (port)
+        (let loop ([lines '()])
+          (let ([line (read-line port)])
+            (if (eof-object? line)
+              (string-join (reverse lines) "\n")
+              (loop (cons line lines)))))))))
+
 ;; Format the full interactive git status buffer
 (define (format-status-buffer repo-dir head-info entries recent-commits show-help? [expanded-paths '()])
   (let* ([unmerged (hash-ref entries 'unmerged)]
@@ -1195,8 +1518,20 @@
       (let ([expanded? (member path expanded-paths)])
         (emit! (string-append (if expanded? "v " "> ") status "  " path))
         (when expanded?
-          (let ([diff (git-diff-target repo-dir
-                       (hash 'type 'entry 'section section 'path path))])
+          (let ([diff
+                  (if (eq? section 'unmerged)
+                    (let* ([text (read-text-file-safe (path-join repo-dir path))]
+                           [blocks (parse-conflict-blocks text)])
+                      (if (null? blocks)
+                        (git-diff-target repo-dir
+                          (hash 'type 'entry 'section section 'path path))
+                        (format-conflict-diff path blocks
+                          (map (lambda (_) #false) blocks)
+                          0
+                          (hash-ref head-info 'branch)
+                          (or (git-merge-branch-name repo-dir) "incoming"))))
+                    (git-diff-target repo-dir
+                      (hash 'type 'entry 'section section 'path path)))])
             (for-each
               (lambda (line)
                 (let ([clean (normalize-diff-line line)])
@@ -1223,16 +1558,15 @@
         (emit! "  u        Unstage file/section, or every file in selection")
         (emit! "  v/V/C-j  Select line(s), then s to stage, u to unstage, D to discard")
         (emit! "  D        Discard file/section/selection")
-        (emit! "  ret/tab  Fold/unfold file diff (or show commit diff)")
+        (emit! "  tab      Fold/unfold file diff; ret opens conflict resolver")
         (emit! "  o        Open file in editor")
         (emit! "  :git-diff Show diff buffer (all selected files when a selection is active)")
-        (emit! "  O        Resolve conflict using OURS version")
-        (emit! "  T        Resolve conflict using THEIRS version")
         (emit! "  M        Continue merge after conflicts are staged")
         (emit! "  X        Abort current merge")
-        (emit! "  In *git-diff*: v split diff; n/p/O/T/B/s resolve conflict blocks")
+        (emit! "  In *git-diff*: v split; s accept; V+j,s both; u reopen; S save")
         (emit! "  c        Open commit editor; :w writes and commits")
         (emit! "  C        Amend last commit")
+        (emit! "  R        Edit full message of commit under cursor")
         (emit! "  S        Stage all changes")
         (emit! "  U        Unstage all changes")
         (emit! "  P        Git push")
@@ -1243,7 +1577,7 @@
         (emit! "  q        Close git buffer")
         (emit! ""))
       (begin
-        (emit! "Keys:    [s] stage  [u] unstage  [D] discard  [B] branches  [ret] fold diff  [?] help")
+        (emit! "Keys:    [s] stage  [u] unstage  [D] discard  [R] reword commit  [B] branches  [tab] fold  [ret] conflict  [?] help")
         (emit! "")))
 
     ;; Unmerged (Conflicts)
@@ -1318,10 +1652,11 @@
     (emit! "")
     (if show-help?
       (begin
-        (emit! "Keys:    [ret] checkout  [tab] diff  [c] create  [M] merge")
-        (emit! "Keys:    [D] delete  [p] pull  [P] push")
-        (emit! "Keys:    [r] refresh  [q] close  [?] hide help"))
-      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create  [D] delete  [M] merge  [?] help"))
+        (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / checkout  [R] rename  [M] merge")
+        (emit! "Keys:    [D] delete  [p] pull checked-out branch  [P] push checked-out branch")
+        (emit! "Counts:  ↑N commits to upload  ↓N commits to download (need push / need pull)")
+        (emit! "Keys:    [r] fetch / refresh  [q] close  [?] hide help"))
+      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / checkout  [D] delete  [R] rename  [M] merge  [r] fetch / refresh  [?] help"))
     (emit! "")
     (emit! (string-append "Branches (" (number->string (length branches)) ")"))
     (let loop ([remaining branches]
@@ -1359,7 +1694,7 @@
     (define (emit! line)
       (set! out-lines (cons line out-lines)))
     (emit! (string-append "Head:    " (head-display head-info)))
-    (emit! "Keys:    [r] refresh  [q] close")
+    (emit! "Keys:    [r] refresh  [R] reword full commit message  [q] close")
     (emit! "")
     (emit! "Branch Graph")
     (for-each emit!

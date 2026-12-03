@@ -59,6 +59,7 @@ handled literally, so no manual quoting is needed.
 | Open file | `o` |
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
+| Reword selected commit title and body | `R` on a commit in `*git*` or `*git-graph*` |
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
@@ -70,28 +71,60 @@ notification.
 For selection staging, use normal Helix selection (`v`, `V`, `C-j`, multiple
 cursors) over file lines, then press `s`, `u`, or `D` to stage, unstage, or
 discard those files. To view a combined diff of a selection, use
-`:git-diff-selection`. A folded file shows `>` before its name; press `ret` or
-`tab` to unfold it into `v` and show its diff directly underneath. The `d` key
-is intentionally unbound; diffs stay accessible via commands and inline folds.
+`:git-diff-selection`. A folded file shows `>` before its name; press `tab` to
+unfold it into `v` and show its diff directly underneath. Press `ret` to open a
+conflict diff for an unmerged file. The `d` key is intentionally unbound; diffs
+stay accessible via commands and inline folds.
 
-More keys in `*git*`: `C` amend commit, `O` / `T` resolve conflicts, `S` / `U`
-stage or unstage all, `P` / `p` push or pull. On first push, or when a branch
+More keys in `*git*`: `C` amend commit, `S` / `U` stage or unstage all,
+`P` / `p` push or pull. On first push, or when a branch
 still points at the upstream of the branch it was created from, xit uses
 `git push --set-upstream origin <branch>` when `origin` exists. Closing with
 `q`, committing (or aborting), pulling and pushing reload all open Helix files
 from disk.
 
-During a merge, `*git*` shows `Merging: <branch> (N unresolved)`. Open an
-unmerged file with `ret`/`tab` or `:git-diff`; in `*git-diff*`, `n`/`p` move
-between conflict blocks, `O`/`T`/`B` accept ours/theirs/both, and `s` writes and
-stages the resolved file. Back in `*git*`, `M` continues the merge and `X`
-aborts it. Press `v` in `*git-diff*` to toggle a real Helix vertical split with
-old on the left and new on the right; press `v` again to return to one buffer.
+During a merge, `*git*` shows `Merging: <branch> (N unresolved)`. Press `tab` on
+an unmerged file to toggle its inline conflict diff; press `ret` or `:git-diff`
+to open the block resolver. Pressing `s` on an unmerged file also opens the
+resolver instead of staging raw conflict markers.
+
+In `*git-diff*`, each conflict uses familiar markers with real names:
+
+```text
+shared top
+context line
+<<<< HEAD
+block one current
+  =======
+block one incoming
+>>>> test/merge-conflict-incoming
+context line
+shared bottom
+```
+
+A couple of lines around each block are shown for context; the rest of the file
+is not. Only the markers are colored: both `<<<< HEAD` and `>>>> <branch>` are
+red, and `=======` is orange. The conflict text stays at normal foreground. The
+separator is indented here only to keep patch checks happy.
+
+Put the cursor between `<<<< HEAD` and `=======` and press `s` to accept the
+current branch, or between `=======` and `>>>> incoming` to accept the incoming
+branch. Press `V`, move over the block, and press `s` to accept both. The chosen
+result appears immediately and the view jumps to the next unresolved block.
+`n`/`p` move through all blocks, including resolved ones. On a resolved block,
+press `u` to reopen it and choose again. Press `S` to write and stage the file.
+
+Back in `*git*`, `M` continues the merge and `X` aborts it. Press `v` in
+`*git-diff*` to toggle a real Helix vertical split with old on the left and new
+on the right; press `v` again to return to one buffer.
 
 The `Head:` line shows the current branch, upstream, ahead/behind counts and
 whether it needs a push or pull. The `Commit Graph` section shows the full
 history of every local branch, with remote-only commits and remote decorations
-hidden. Commit rows are `hash author graph subject`; hash and author are padded
+hidden. Press `R` on a commit row in this section or in `*git-graph*` to open
+its complete message in `*git-commit*`. Edit long title lines with normal
+Helix movement and add or change body lines as needed; `:w` saves and `q`
+cancels. Commit rows are `hash author graph subject`; hash and author are padded
 so the graph starts in one column, while the graph itself is not padded so the
 message stays immediately after it. Every commit node is `o`.
 Lazygit-style pipe cells join merge rails instead of leaving broken spans such
@@ -124,25 +157,51 @@ editor and status buffer. The staged diff sent to Git and the full diff in
 
 ### Branch manager
 
-`*git-branches*` lists every local branch with its upstream, ahead/behind
-counts, status, last commit and subject.
+`*git-branches*` lists local branches only. Rows show their upstream and
+ahead/behind counts: `↑N` commits to upload and `↓N` commits to download, with
+`need push` / `need pull` status when applicable. Opening the manager or
+pressing `r` fetches and prunes remote refs in the background, then refreshes
+the counts and all open xit buffers; opening the manager does this quietly,
+while an explicit `r` reports its result. Fetching never pulls or changes the
+working tree. If fetching fails (for example, while offline), cached upstream
+refs remain available and the manager stays usable.
+
+`P` pushes and `p` pulls only the checked-out branch (`HEAD`), regardless of
+which row is under the cursor. Check out the branch you want to sync before
+using either key. Successful push/pull refreshes the counts; fetching never
+pulls automatically.
+
+Press `c` to open a source prompt. Start typing to filter the suggestions
+automatically; use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move.
+Press `enter` on a matching local source to enter a name for a new branch from
+the checked-out branch. Press `enter` on a remote ref to switch to its local
+tracking branch, creating it if needed, without another prompt. If the typed
+query matches no source, `enter` creates and switches to a branch with that name
+from the checked-out branch. Press `esc` or `C-c` to cancel; `C-u` clears the
+filter. The source list uses cached remote refs, so no additional network
+request is needed and the workflow remains available offline.
 
 | Action | Key |
 |---|---|
 | Check out branch | `ret` |
 | Diff current branch against selected (`current...selected`) | `tab` |
-| Create and switch to new branch from selected branch | `c` |
+| Create from the checked-out branch or check out a remote branch | `c` |
 | Delete selected branch | `D` |
+| Rename selected local branch | `R` |
 | Merge selected branch into current branch | `M` |
-| Pull / push | `p` / `P` |
-| Refresh / close / help | `r` / `q` / `?` |
+| Pull / push checked-out branch | `p` / `P` |
+| Fetch and refresh / close / help | `r` / `q` / `?` |
 
 Delete and discard require typed confirmation before they run. Branch deletion
 uses `git branch -D`; deleting the current branch is still refused. Merging uses
 `git merge --no-ff --no-edit -m "Merge branch '<branch>'"`, so even a
 fast-forward merge creates a merge commit with that message and the branch
-stays visible in the graph. The full graph in `*git-graph*` can be refreshed
-with `r` and closed with `q`.
+stays visible in the graph. Press `R` on a local branch to open a rename input
+prefilled with its current name; the instruction to enter a new name appears in
+the window title. The full graph in `*git-graph*` can be refreshed with `r`,
+and closed with `q`. Rewording `HEAD` amends it; older commits are rebased only
+when they are linear ancestors of the checked-out branch. Merge commits and
+commits from another branch are refused.
 
 ## Highlighting
 

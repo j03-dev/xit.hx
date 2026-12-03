@@ -69,6 +69,34 @@
           },
           {
             "type": "SYMBOL",
+            "name": "conflict_header"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "conflict_label"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "conflict_head_marker"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "conflict_incoming_marker"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "conflict_separator"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "conflict_add"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "conflict_del"
+          },
+          {
+            "type": "SYMBOL",
             "name": "message_line"
           }
         ]
@@ -562,6 +590,83 @@
         "content": {
           "type": "PATTERN",
           "value": "(\\*|  )[^\\n\\r]* ↑[0-9]+ ↓[0-9]+ [^\\n\\r]*"
+        }
+      }
+    },
+    "conflict_header": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": "#[^\\n\\r]*"
+        }
+      }
+    },
+    "conflict_label": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": "@@[^\\n\\r]*"
+        }
+      }
+    },
+    "conflict_head_marker": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": "<<<<[^\\n\\r]*"
+        }
+      }
+    },
+    "conflict_incoming_marker": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": ">>>>[^\\n\\r]*"
+        }
+      }
+    },
+    "conflict_separator": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": "=======[^\\n\\r]*"
+        }
+      }
+    },
+    "conflict_add": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": "\\+[^\\n\\r]*"
+        }
+      }
+    },
+    "conflict_del": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 6,
+        "content": {
+          "type": "PATTERN",
+          "value": "-[^\\n\\r]*"
         }
       }
     },

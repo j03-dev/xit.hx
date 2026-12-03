@@ -305,6 +305,34 @@
           "named": true
         },
         {
+          "type": "conflict_add",
+          "named": true
+        },
+        {
+          "type": "conflict_del",
+          "named": true
+        },
+        {
+          "type": "conflict_head_marker",
+          "named": true
+        },
+        {
+          "type": "conflict_header",
+          "named": true
+        },
+        {
+          "type": "conflict_incoming_marker",
+          "named": true
+        },
+        {
+          "type": "conflict_label",
+          "named": true
+        },
+        {
+          "type": "conflict_separator",
+          "named": true
+        },
+        {
           "type": "graph_rail_line",
           "named": true
         },
@@ -377,6 +405,34 @@
   },
   {
     "type": "commit_subject",
+    "named": true
+  },
+  {
+    "type": "conflict_add",
+    "named": true
+  },
+  {
+    "type": "conflict_del",
+    "named": true
+  },
+  {
+    "type": "conflict_head_marker",
+    "named": true
+  },
+  {
+    "type": "conflict_header",
+    "named": true
+  },
+  {
+    "type": "conflict_incoming_marker",
+    "named": true
+  },
+  {
+    "type": "conflict_label",
+    "named": true
+  },
+  {
+    "type": "conflict_separator",
     "named": true
   },
   {

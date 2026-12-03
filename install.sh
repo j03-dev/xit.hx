@@ -53,6 +53,8 @@ cp -R "$SCRIPT_DIR/languages" "$COG_DIR/languages"
 cp -R "$SCRIPT_DIR/runtime" "$COG_DIR/runtime"
 
 cp "$SCRIPT_DIR/runtime/queries/xit/highlights.scm" "$QUERY_DIR/highlights.scm"
+mkdir -p "$RUNTIME_DIR/queries/xit-conflict"
+cp "$SCRIPT_DIR/runtime/queries/xit-conflict/highlights.scm" "$RUNTIME_DIR/queries/xit-conflict/highlights.scm"
 
 # Build the language block with an absolute path to the installed grammar source.
 tmp_lang="$(mktemp)"
