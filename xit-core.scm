@@ -1123,33 +1123,35 @@
 (define (git-reword-message-editor-script)
   (string-append
     "#!/bin/sh\n"
-    "awk -v subject=\"$XIT_REWORD_SUBJECT\" '\n"
-    "  NR == 1 { print subject; next }\n"
-    "  { print }\n"
-    "' \"$1\" > \"$1.xit\" && mv \"$1.xit\" \"$1\"\n"))
+    "cp \"$XIT_REWORD_MESSAGE_FILE\" \"$1\"\n"))
 
-(define (git-commit-rewrite-head! dir subject)
+(define (git-commit-rewrite-head! dir message)
   (let* ([msg-path (git-internal-path dir "xit-reword-message-editor.sh")]
+         [message-path (git-internal-path dir "xit-reword-message.txt")]
          [env (list
                (cons "GIT_EDITOR" (string-append "sh " msg-path))
-               (cons "XIT_REWORD_SUBJECT" subject))]
+               (cons "XIT_REWORD_MESSAGE_FILE" message-path))]
          [res
            (begin
              (write-text-file! msg-path (git-reword-message-editor-script))
+             (write-text-file! message-path message)
              (git-exec dir
-               '("commit" "--amend" "--only" "--no-verify" "--allow-empty")
+               '("commit" "--amend" "--only" "--no-verify" "--allow-empty"
+                  "--cleanup=verbatim")
                env))])
     (with-handler (lambda (_) void)
-      (when (path-exists? msg-path) (delete-file! msg-path)))
+      (when (path-exists? msg-path) (delete-file! msg-path))
+      (when (path-exists? message-path) (delete-file! message-path)))
     (if (hash-ref res 'ok)
       (hash 'success #true
         'message
-        (string-append "Reworded commit: " subject))
+        (string-append "Reworded commit: " (git-commit-message-subject message)))
       (hash 'success #false 'message (trim (hash-ref res 'stderr))))))
 
-(define (git-commit-rewrite-rebase! dir target subject)
+(define (git-commit-rewrite-rebase! dir target message)
   (let* ([seq-path (git-internal-path dir "xit-reword-sequence-editor.sh")]
          [msg-path (git-internal-path dir "xit-reword-message-editor.sh")]
+         [message-path (git-internal-path dir "xit-reword-message.txt")]
          [seq-script
            (string-append
              "#!/bin/sh\n"
@@ -1162,25 +1164,28 @@
          [parent (git-exec dir
                   (list "rev-parse" "--verify" (string-append target "^")))]
          [args (if (hash-ref parent 'ok)
-                (list "rebase" "-i" (string-append target "^"))
-                (list "rebase" "-i" "--root"))]
+                (list "-c" "commit.cleanup=verbatim" "rebase" "-i"
+                  (string-append target "^"))
+                (list "-c" "commit.cleanup=verbatim" "rebase" "-i" "--root"))]
          [env (list
                (cons "GIT_SEQUENCE_EDITOR" (string-append "sh " seq-path))
                (cons "GIT_EDITOR" (string-append "sh " msg-path))
                (cons "XIT_REWORD_TARGET" target)
-               (cons "XIT_REWORD_SUBJECT" subject))]
+               (cons "XIT_REWORD_MESSAGE_FILE" message-path))]
          [res
            (begin
              (write-text-file! seq-path seq-script)
              (write-text-file! msg-path msg-script)
+             (write-text-file! message-path message)
              (git-exec dir args env))])
     (with-handler (lambda (_) void)
       (when (path-exists? seq-path) (delete-file! seq-path))
-      (when (path-exists? msg-path) (delete-file! msg-path)))
+      (when (path-exists? msg-path) (delete-file! msg-path))
+      (when (path-exists? message-path) (delete-file! message-path)))
     (if (hash-ref res 'ok)
       (hash 'success #true
         'message
-        (string-append "Reworded commit: " subject))
+        (string-append "Reworded commit: " (git-commit-message-subject message)))
       (let* ([err (trim (hash-ref res 'stderr))]
              [rebase-active?
                (or (path-exists? (git-internal-path dir "rebase-merge"))
@@ -1193,13 +1198,17 @@
             (if (string=? err "") "Reword failed" err)
             (if rebase-active? " (rebase aborted)" "")))))))
 
-;; Reword the subject of a commit while preserving its body. HEAD is amended
-;; directly. Older commits are reworded with an interactive rebase, but only
-;; when they are linear commits on the current branch: rebasing across merges
-;; or across another branch's history could silently drop or duplicate work.
-(define (git-commit-reword! dir hash subject)
-  (let ([new-subject (trim subject)]
-        [target (trim hash)])
+;; Reword the complete message of a commit. HEAD is amended directly. Older
+;; commits are reworded with an interactive rebase, but only when they are
+;; linear commits on the current branch: rebasing across merges or across
+;; another branch's history could silently drop or duplicate work.
+(define (git-commit-message-subject message)
+  (let ([lines (split-many message "\n")])
+    (if (pair? lines) (trim (car lines)) "")))
+
+(define (git-commit-reword! dir commit-hash message)
+  (let ([new-subject (git-commit-message-subject message)]
+        [target (trim commit-hash)])
     (cond
       [(string=? new-subject "")
         (hash 'success #false 'message "Commit subject cannot be empty")]
@@ -1217,7 +1226,7 @@
                    (or (string=? head target)
                      (starts-with? head target)
                      (starts-with? target head)))
-                (git-commit-rewrite-head! dir new-subject)
+                (git-commit-rewrite-head! dir message)
                 (let* ([parents-res (git-exec dir
                                      (list "rev-list" "--parents" "-n" "1"
                                        target))]
@@ -1241,7 +1250,7 @@
                         'message
                         "Cannot reword a commit from another branch; check out its branch first")]
                     [else
-                      (git-commit-rewrite-rebase! dir target new-subject)]))))))])))
+                      (git-commit-rewrite-rebase! dir target message)]))))))])))
 
 ;; Conflict blocks are the regions between <<<<<<< and >>>>>>> markers.
 (define (chosen-conflict-lines choice ours theirs)
@@ -1557,7 +1566,7 @@
         (emit! "  In *git-diff*: v split; s accept; V+j,s both; u reopen; S save")
         (emit! "  c        Open commit editor; :w writes and commits")
         (emit! "  C        Amend last commit")
-        (emit! "  R        Reword commit subject under cursor in Commit Graph")
+        (emit! "  R        Edit full message of commit under cursor")
         (emit! "  S        Stage all changes")
         (emit! "  U        Unstage all changes")
         (emit! "  P        Git push")
@@ -1643,11 +1652,11 @@
     (emit! "")
     (if show-help?
       (begin
-        (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / checkout  [M] merge")
+        (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / checkout  [R] rename  [M] merge")
         (emit! "Keys:    [D] delete  [p] pull checked-out branch  [P] push checked-out branch")
         (emit! "Counts:  ↑N commits to upload  ↓N commits to download (need push / need pull)")
         (emit! "Keys:    [r] fetch / refresh  [q] close  [?] hide help"))
-      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / checkout  [D] delete  [M] merge  [r] fetch / refresh  [?] help"))
+      (emit! "Keys:    [ret] checkout  [tab] diff  [c] create / checkout  [D] delete  [R] rename  [M] merge  [r] fetch / refresh  [?] help"))
     (emit! "")
     (emit! (string-append "Branches (" (number->string (length branches)) ")"))
     (let loop ([remaining branches]
@@ -1685,7 +1694,7 @@
     (define (emit! line)
       (set! out-lines (cons line out-lines)))
     (emit! (string-append "Head:    " (head-display head-info)))
-    (emit! "Keys:    [r] refresh  [R] reword commit  [q] close")
+    (emit! "Keys:    [r] refresh  [R] reword full commit message  [q] close")
     (emit! "")
     (emit! "Branch Graph")
     (for-each emit!

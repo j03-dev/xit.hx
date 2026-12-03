@@ -264,6 +264,8 @@
 (define *xit-modal-title* "")
 (define *xit-modal-label* "")
 (define *xit-modal-buffer* "")
+(define *xit-modal-cursor-index* 0)
+(define *xit-modal-scroll-offset* 0)
 (define *xit-modal-width* 36)
 (define *xit-modal-confirm-index* 1)
 (define *xit-modal-callback* #false)
@@ -271,6 +273,8 @@
 (struct XitModalState ())
 (struct XitModalLayout (x y width height content hint))
 (define *xit-commit-amend?* #false)
+(define *xit-commit-reword?* #false)
+(define *xit-commit-reword-hash* #false)
 (define *xit-commit-path* #false)
 (define *xit-commit-finishing?* #false)
 (define *xit-save-hook-registered?* #false)
@@ -1874,6 +1878,40 @@
     [else
       (string-append (substring text 0 (max 0 (- width 1))) "…")]))
 
+(define (xit-modal-input-window-start text width cursor-index)
+  (if (<= width 0)
+    0
+    (let* ([len (string-length text)]
+           [cursor (min len (max 0 cursor-index))]
+           [max-start (max 0 (- len (- width 1)))]
+           [start (min max-start *xit-modal-scroll-offset*)]
+           [visible-width (- width (if (> start 0) 1 0))]
+           [new-start
+             (cond
+               [(< cursor start) cursor]
+               [(> cursor (+ start visible-width))
+                 (min max-start
+                   (max 0 (- cursor (- width 1))))]
+               [else start])])
+      (set! *xit-modal-scroll-offset* new-start)
+      new-start)))
+
+(define (xit-modal-input-window text width cursor-index)
+  (if (<= width 0)
+    ""
+    (let* ([len (string-length text)]
+           [start (xit-modal-input-window-start text width cursor-index)]
+           [prefix? (> start 0)]
+           [visible-width (- width (if prefix? 1 0))])
+      (string-append
+        (if prefix? "…" "")
+        (substring text start (min len (+ start visible-width)))))))
+
+(define (xit-modal-input-cursor-column text width cursor-index)
+  (let* ([cursor (min (string-length text) (max 0 cursor-index))]
+         [start (xit-modal-input-window-start text width cursor)])
+    (+ (if (> start 0) 1 0) (- cursor start))))
+
 (define (xit-modal-layout rect)
   (let* ([input? (eq? *xit-modal-mode* 'input)]
          [content (if input?
@@ -1904,6 +1942,11 @@
            [width (XitModalLayout-width layout)]
            [height (XitModalLayout-height layout)]
            [content (XitModalLayout-content layout)]
+           [visible-content (if (eq? *xit-modal-mode* 'input)
+                             (xit-modal-input-window content (- width 3)
+                               (+ (string-length *xit-modal-label*)
+                                 *xit-modal-cursor-index*))
+                             (xit-modal-truncate content (- width 2)))]
            [hint (XitModalLayout-hint layout)]
            [bg (theme-scope-ref "ui.menu")]
            [text (theme-scope-ref "ui.text")]
@@ -1919,7 +1962,7 @@
         (area (+ x 1) (+ y 1) (- width 2) 1)
         text)
       (frame-set-string! frame (+ x 1) (+ y 1)
-        (xit-modal-truncate content (- width 2))
+        visible-content
         text)
       (when (eq? *xit-modal-mode* 'confirm)
         (let* ([visible-content-width
@@ -1969,7 +2012,10 @@
            [y (XitModalLayout-y layout)]
            [width (XitModalLayout-width layout)]
            [content (XitModalLayout-content layout)]
-           [visible (min (string-length content) (- width 2))])
+           [cursor-index (+ (string-length *xit-modal-label*)
+                           *xit-modal-cursor-index*)]
+           [visible (xit-modal-input-cursor-column content (- width 3)
+                     cursor-index)])
       (position (+ y 1) (+ x 1 visible)))
     #false))
 
@@ -2018,16 +2064,52 @@
         event-result/close]
       [(and (xit-branch-picker-ctrl? event) (equal? ch #\u))
         (set! *xit-modal-buffer* "")
+        (set! *xit-modal-cursor-index* 0)
+        (set! *xit-modal-scroll-offset* 0)
         event-result/consume]
-      [(or (key-event-backspace? event) (key-event-delete? event))
-        (let ([len (string-length *xit-modal-buffer*)])
-          (when (> len 0)
+      [(key-event-left? event)
+        (set! *xit-modal-cursor-index*
+          (max 0 (- *xit-modal-cursor-index* 1)))
+        event-result/consume]
+      [(key-event-right? event)
+        (set! *xit-modal-cursor-index*
+          (min (string-length *xit-modal-buffer*)
+            (+ *xit-modal-cursor-index* 1)))
+        event-result/consume]
+      [(key-event-home? event)
+        (set! *xit-modal-cursor-index* 0)
+        event-result/consume]
+      [(key-event-end? event)
+        (set! *xit-modal-cursor-index* (string-length *xit-modal-buffer*))
+        event-result/consume]
+      [(key-event-backspace? event)
+        (let ([cursor *xit-modal-cursor-index*])
+          (when (> cursor 0)
             (set! *xit-modal-buffer*
-              (substring *xit-modal-buffer* 0 (- len 1)))))
+              (string-append
+                (substring *xit-modal-buffer* 0 (- cursor 1))
+                (substring *xit-modal-buffer* cursor
+                  (string-length *xit-modal-buffer*))))
+            (set! *xit-modal-cursor-index* (- cursor 1))))
+        event-result/consume]
+      [(key-event-delete? event)
+        (let ([cursor *xit-modal-cursor-index*]
+              [len (string-length *xit-modal-buffer*)])
+          (when (< cursor len)
+            (set! *xit-modal-buffer*
+              (string-append
+                (substring *xit-modal-buffer* 0 cursor)
+                (substring *xit-modal-buffer* (+ cursor 1) len)))))
         event-result/consume]
       [(xit-branch-picker-plain-char? event ch)
-        (set! *xit-modal-buffer*
-          (string-append *xit-modal-buffer* (string ch)))
+        (let ([cursor *xit-modal-cursor-index*]
+              [len (string-length *xit-modal-buffer*)])
+          (set! *xit-modal-buffer*
+            (string-append
+              (substring *xit-modal-buffer* 0 cursor)
+              (string ch)
+              (substring *xit-modal-buffer* cursor len)))
+          (set! *xit-modal-cursor-index* (+ cursor 1)))
         event-result/consume]
       [else event-result/consume])))
 
@@ -2039,8 +2121,13 @@
   (set! *xit-modal-title* title)
   (set! *xit-modal-label* label)
   (set! *xit-modal-buffer* initial)
+  (set! *xit-modal-cursor-index* (string-length initial))
+  (set! *xit-modal-scroll-offset* 0)
   (set! *xit-modal-width*
-    (max 36 (+ (string-length (string-append label initial)) 4)))
+    (max 36
+      (+ (max (string-length (string-append label initial))
+           (string-length title))
+        4)))
   (set! *xit-modal-confirm-index* 1)
   (set! *xit-modal-callback* callback)
   (push-component!
@@ -2105,8 +2192,8 @@
           (xit-error "Cannot rename a remote branch here")]
         [else
           (xit-modal-input!
-            " Rename branch "
-            (string-append "Rename " name ": ")
+            (string-append " Enter new branch name for " name " ")
+            ""
             name
             (lambda (new-name)
               (when (and new-name (not (string=? (trim new-name) "")))
@@ -2209,21 +2296,12 @@
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
   (let ([commit (current-selected-commit)])
     (if commit
-      (xit-modal-input!
-        " Reword commit "
-        (string-append "New subject for " (hash-ref commit 'hash) ": ")
-        (hash-ref commit 'subject)
-        (lambda (subject)
-          (when subject
-            (let ([res (git-commit-reword! *xit-dir*
-                        (hash-ref commit 'full)
-                        (trim subject))])
-              (if (hash-ref res 'success)
-                (begin
-                  (xit-info (hash-ref res 'message))
-                  (xit-refresh-open-buffers!)
-                  (xit-reload-all!))
-                (xit-error (hash-ref res 'message)))))))
+      (let* ([hash (hash-ref commit 'full)]
+             [res (git-exec *xit-dir*
+                    (list "show" "-s" "--format=%B" hash))])
+        (if (hash-ref res 'ok)
+          (open-commit-buffer! #false hash (hash-ref res 'stdout))
+          (xit-error (hash-ref res 'stderr))))
       (xit-error "No commit under cursor")))
   void)
 
@@ -2257,17 +2335,24 @@
 (define (xit-reset-commit-state!)
   (set! *xit-commit-doc-id* #false)
   (set! *xit-commit-amend?* #false)
+  (set! *xit-commit-reword?* #false)
+  (set! *xit-commit-reword-hash* #false)
   (set! *xit-commit-path* #false)
   void)
 
 ;; Open the commit buffer as a real file so Helix :w works like git commit.
-(define (open-commit-buffer! amend?)
+(define (open-commit-buffer! amend? [reword-hash #false] [reword-message #false])
   (set! *xit-commit-amend?* amend?)
+  (set! *xit-commit-reword?* (and reword-hash #true))
+  (set! *xit-commit-reword-hash* reword-hash)
   (let* ([path (xit-commit-message-path)]
-         [prev-msg (if (and amend? (git-has-commits? *xit-dir*))
-                    (let ([res (git-exec *xit-dir* '("log" "-1" "--pretty=%B"))])
-                      (if (hash-ref res 'ok) (trim (hash-ref res 'stdout)) ""))
-                    "")]
+         [prev-msg
+           (cond
+             [*xit-commit-reword?* reword-message]
+             [(and amend? (git-has-commits? *xit-dir*))
+               (let ([res (git-exec *xit-dir* '("log" "-1" "--pretty=%B"))])
+                 (if (hash-ref res 'ok) (trim (hash-ref res 'stdout)) ""))]
+             [else ""])]
          [st (git-status-entries *xit-dir*)]
          [staged (hash-ref st 'staged)]
          [staged-diff
@@ -2284,20 +2369,22 @@
                    staged))
                "\n"))]
          [template
-           (string-append
-             (if (string=? prev-msg "") "" (string-append prev-msg "\n\n"))
-             "\n"
-             "# Please enter the commit message for your changes. Lines starting\n"
-             "# with '#' will be ignored, and an empty message aborts the commit.\n"
-             "#\n"
-             "# Changes to be committed:\n"
-             (if (null? staged)
-               "#   (none)\n"
-               (string-join (map (lambda (p) (string-append "#   " (car p) "  " (cdr p))) staged) "\n"))
-             "\n"
-             (if (string=? staged-diff "")
-               ""
-               (string-append "\n" XIT-COMMIT-DIFF-SEPARATOR "\n" staged-diff "\n")))])
+           (if *xit-commit-reword?*
+             prev-msg
+             (string-append
+               (if (string=? prev-msg "") "" (string-append prev-msg "\n\n"))
+               "\n"
+               "# Please enter the commit message for your changes. Lines starting\n"
+               "# with '#' will be ignored, and an empty message aborts the commit.\n"
+               "#\n"
+               "# Changes to be committed:\n"
+               (if (null? staged)
+                 "#   (none)\n"
+                 (string-join (map (lambda (p) (string-append "#   " (car p) "  " (cdr p))) staged) "\n"))
+               "\n"
+               (if (string=? staged-diff "")
+                 ""
+                 (string-append "\n" XIT-COMMIT-DIFF-SEPARATOR "\n" staged-diff "\n"))))])
     (set! *xit-commit-path* path)
     (xit-write-commit-file! path template)
     (if (commit-buffer-alive?)
@@ -2358,6 +2445,17 @@
         (reverse acc)]
       [else (loop (cdr remaining) (cons (car remaining) acc))])))
 
+(define (xit-commit-reword-finish! message)
+  (let ([res (git-commit-reword! *xit-dir* *xit-commit-reword-hash* message)])
+    (if (hash-ref res 'success)
+      (begin
+        (helix.buffer-close!)
+        (xit-info (hash-ref res 'message))
+        (xit-refresh-open-buffers!)
+        (xit-reset-commit-state!)
+        (xit-reload-all!))
+      (xit-error (hash-ref res 'message)))))
+
 ;;@doc
 ;; Finalize and create commit from commit buffer. Also used by the
 ;; document-saved hook when the user presses :w in the commit editor.
@@ -2379,22 +2477,24 @@
                                        (not (or (starts-with? t "#") (string=? t "")))))
                              lines)]
              [final-msg (trim (string-join content-lines "\n"))])
-        (if (string=? final-msg "")
-          (begin
-            (helix.buffer-close!)
-            (xit-info "Commit aborted: empty commit message")
-            (xit-reset-commit-state!)
-            (xit-reload-all!))
-          (let ([res (git-commit! *xit-dir* final-msg *xit-commit-amend?*)])
-            (if (hash-ref res 'success)
-              (begin
-                (helix.buffer-close!)
-                (let ([first-line (if (pair? content-lines) (car content-lines) "commit")])
-                  (xit-info (string-append "Committed: " first-line)))
-                (xit-refresh-open-buffers!)
-                (xit-reset-commit-state!)
-                (xit-reload-all!))
-              (xit-error (string-append "Commit failed: " (hash-ref res 'message))))))))
+        (if *xit-commit-reword?*
+          (xit-commit-reword-finish! text)
+          (if (string=? final-msg "")
+            (begin
+              (helix.buffer-close!)
+              (xit-info "Commit aborted: empty commit message")
+              (xit-reset-commit-state!)
+              (xit-reload-all!))
+            (let ([res (git-commit! *xit-dir* final-msg *xit-commit-amend?*)])
+              (if (hash-ref res 'success)
+                (begin
+                  (helix.buffer-close!)
+                  (let ([first-line (if (pair? content-lines) (car content-lines) "commit")])
+                    (xit-info (string-append "Committed: " first-line)))
+                  (xit-refresh-open-buffers!)
+                  (xit-reset-commit-state!)
+                  (xit-reload-all!))
+                (xit-error (string-append "Commit failed: " (hash-ref res 'message)))))))))
     (set! *xit-commit-finishing?* #false))
   void)
 
