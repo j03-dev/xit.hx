@@ -1137,7 +1137,7 @@
              (write-text-file! message-path message)
              (git-exec dir
                '("commit" "--amend" "--only" "--no-verify" "--allow-empty"
-                  "--cleanup=verbatim")
+                 "--cleanup=verbatim")
                env))])
     (with-handler (lambda (_) void)
       (when (path-exists? msg-path) (delete-file! msg-path))
