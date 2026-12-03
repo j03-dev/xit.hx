@@ -859,23 +859,23 @@
         (xit-modal-confirm! " Discard " label
           (lambda (confirmed?)
             (when confirmed?
-                (let* ([chosen (if multi? entries targets)]
-                       [results (map (lambda (target)
-                                      (git-discard-target! *xit-dir* target))
-                                 chosen)]
-                       [failed (filter (lambda (res)
-                                        (not (hash-ref res 'success)))
-                                results)])
-                  (if (null? failed)
-                    (begin
-                      (xit-info
-                        (if multi?
-                          (string-append "Discarded "
-                            (number->string (length results))
-                            " file(s)")
-                          (hash-ref (car results) 'message)))
-                      (refresh-git-buffer!))
-                    (xit-error (hash-ref (car failed) 'message))))))))))
+              (let* ([chosen (if multi? entries targets)]
+                     [results (map (lambda (target)
+                                    (git-discard-target! *xit-dir* target))
+                               chosen)]
+                     [failed (filter (lambda (res)
+                                      (not (hash-ref res 'success)))
+                              results)])
+                (if (null? failed)
+                  (begin
+                    (xit-info
+                      (if multi?
+                        (string-append "Discarded "
+                          (number->string (length results))
+                          " file(s)")
+                        (hash-ref (car results) 'message)))
+                    (refresh-git-buffer!))
+                  (xit-error (hash-ref (car failed) 'message))))))))))
   void)
 
 ;;@doc
@@ -1688,7 +1688,7 @@
              (max 0 (quotient (- (area-width rect) width) 2)))]
          [y (+ (area-y rect)
              (max 0 (quotient (- (area-height rect) height) 2)))]
-         [input-prefix "Source: "]
+         [input-prefix "Branch name: "]
          [query-width
            (max 0 (- width 2 (string-length input-prefix) 1))]
          [query-display
@@ -1724,7 +1724,7 @@
       (block/render frame (area x y width height)
         (make-block bg border-style "all" "rounded"))
       (frame-set-string! frame (+ x 2) y
-        " Create branch from "
+        " Branches "
         (style-with-bold text))
       (buffer/clear-with frame
         (area (+ x 1) (+ y 1) (- width 2) 1)
@@ -1847,11 +1847,11 @@
 (define (xit-modal-layout rect)
   (let* ([input? (eq? *xit-modal-mode* 'input)]
          [content (if input?
-                    (string-append *xit-modal-label* *xit-modal-buffer*)
-                    *xit-modal-label*)]
+                   (string-append *xit-modal-label* *xit-modal-buffer*)
+                   *xit-modal-label*)]
          [hint (if input?
-                 "enter ok  esc cancel  C-u clear"
-                 "")]
+                "enter ok  esc cancel  C-u clear"
+                "")]
          [available-width (max 10 (- (area-width rect) 4))]
          [width
            (max 10
@@ -1867,7 +1867,7 @@
 
 (define (xit-modal-render state rect frame)
   (when (and (>= (area-width rect) 12)
-          (>= (area-height rect) 4))
+         (>= (area-height rect) 4))
     (let* ([layout (xit-modal-layout rect)]
            [x (XitModalLayout-x layout)]
            [y (XitModalLayout-y layout)]
@@ -1904,25 +1904,29 @@
                [yes-label "Yes[y]"]
                [no-label "No[n]"]
                [yes-style (if (= *xit-modal-confirm-index* 0)
-                            selected-style
-                            bg)]
-               [no-style (if (= *xit-modal-confirm-index* 1)
                            selected-style
-                           bg)])
+                           bg)]
+               [no-style (if (= *xit-modal-confirm-index* 1)
+                          selected-style
+                          bg)])
           (buffer/clear-with frame
             (area button-x (+ y 2) button-width 1)
             yes-style)
           (frame-set-string! frame
             (+ button-x
               (quotient (- button-width (string-length yes-label)) 2))
-            (+ y 2) yes-label yes-style)
+            (+ y 2)
+            yes-label
+            yes-style)
           (buffer/clear-with frame
             (area no-x (+ y 2) button-width 1)
             no-style)
           (frame-set-string! frame
             (+ no-x
               (quotient (- button-width (string-length no-label)) 2))
-            (+ y 2) no-label no-style)))
+            (+ y 2)
+            no-label
+            no-style)))
       (when (eq? *xit-modal-mode* 'input)
         (frame-set-string! frame (+ x 1) (+ y 2)
           (xit-modal-truncate hint (- width 2))
@@ -1963,20 +1967,20 @@
             (xit-modal-finish! #false)
             event-result/close]
           [(or (key-event-left? event)
-               (key-event-right? event)
-               (key-event-up? event)
-               (key-event-down? event)
-               (key-event-tab? event))
+              (key-event-right? event)
+              (key-event-up? event)
+              (key-event-down? event)
+              (key-event-tab? event))
             (set! *xit-modal-confirm-index*
               (- 1 *xit-modal-confirm-index*))
             event-result/consume]
           [(or (key-event-escape? event)
-               (and (xit-branch-picker-ctrl? event) (equal? ch #\c)))
+              (and (xit-branch-picker-ctrl? event) (equal? ch #\c)))
             (xit-modal-finish! #false)
             event-result/close]
           [else event-result/consume])]
       [(or (key-event-escape? event)
-           (and (xit-branch-picker-ctrl? event) (equal? ch #\c)))
+          (and (xit-branch-picker-ctrl? event) (equal? ch #\c)))
         (xit-modal-finish! #false)
         event-result/close]
       [(key-event-enter? event)
@@ -2184,8 +2188,8 @@
           (lambda (subject)
             (when subject
               (let ([res (git-commit-reword! *xit-dir*
-                            (hash-ref commit 'full)
-                            (trim subject))])
+                          (hash-ref commit 'full)
+                          (trim subject))])
                 (if (hash-ref res 'success)
                   (begin
                     (xit-info (hash-ref res 'message))
