@@ -59,6 +59,7 @@ handled literally, so no manual quoting is needed.
 | Open file | `o` |
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
+| Reword selected commit subject | `R` in `*git-graph*` |
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
@@ -125,20 +126,36 @@ editor and status buffer. The staged diff sent to Git and the full diff in
 ### Branch manager
 
 `*git-branches*` lists local branches only. Rows show their upstream and
-ahead/behind counts (`↓N` / `need pull` when the branch is behind). Opening the
-manager or pressing `r` fetches and prunes remote refs in the background, then
-refreshes the counts and all open xit buffers; this never pulls or changes the
+ahead/behind counts: `↑N` commits to upload and `↓N` commits to download, with
+`need push` / `need pull` status when applicable. Opening the manager or
+pressing `r` fetches and prunes remote refs in the background, then refreshes
+the counts and all open xit buffers; opening the manager does this quietly,
+while an explicit `r` reports its result. Fetching never pulls or changes the
 working tree. If fetching fails (for example, while offline), cached upstream
 refs remain available and the manager stays usable.
+
+`P` pushes and `p` pulls only the checked-out branch (`HEAD`), regardless of
+which row is under the cursor. Check out the branch you want to sync before
+using either key. Successful push/pull refreshes the counts; fetching never
+pulls automatically.
+
+Press `c` to open a source prompt. Start typing to filter the suggestions
+automatically; use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move,
+`enter` to select, and `esc` or `C-c` to cancel. `C-u` clears the filter.
+Sources include the selected local branch and cached remote-tracking refs;
+after selecting one, enter a name for the new local branch. A branch created
+from a remote ref tracks that ref. The source list uses cached refs, so no
+additional network request is needed and the workflow remains available
+offline.
 
 | Action | Key |
 |---|---|
 | Check out branch | `ret` |
 | Diff current branch against selected (`current...selected`) | `tab` |
-| Create and switch to new branch from selected branch | `c` |
+| Choose a source and create/switch to a local branch | `c` |
 | Delete selected branch | `D` |
 | Merge selected branch into current branch | `M` |
-| Pull / push | `p` / `P` |
+| Pull / push checked-out branch | `p` / `P` |
 | Fetch and refresh / close / help | `r` / `q` / `?` |
 
 Delete and discard require typed confirmation before they run. Branch deletion
@@ -146,7 +163,10 @@ uses `git branch -D`; deleting the current branch is still refused. Merging uses
 `git merge --no-ff --no-edit -m "Merge branch '<branch>'"`, so even a
 fast-forward merge creates a merge commit with that message and the branch
 stays visible in the graph. The full graph in `*git-graph*` can be refreshed
-with `r` and closed with `q`.
+with `r`, and closed with `q`. Select a commit row and press `R` to edit its
+subject while preserving the message body. Rewording `HEAD` amends it; older
+commits are rebased only when they are linear ancestors of the checked-out
+branch. Merge commits and commits from another branch are refused.
 
 ## Highlighting
 
