@@ -59,7 +59,7 @@ handled literally, so no manual quoting is needed.
 | Open file | `o` |
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
-| Reword selected commit subject | `R` in `*git-graph*` |
+| Reword selected commit subject | `R` on a commit in `*git*` or `*git-graph*` |
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
@@ -121,9 +121,10 @@ on the right; press `v` again to return to one buffer.
 The `Head:` line shows the current branch, upstream, ahead/behind counts and
 whether it needs a push or pull. The `Commit Graph` section shows the full
 history of every local branch, with remote-only commits and remote decorations
-hidden. Commit rows are `hash author graph subject`; hash and author are padded
-so the graph starts in one column, while the graph itself is not padded so the
-message stays immediately after it. Every commit node is `o`.
+hidden. Press `R` on a commit row in this section or in `*git-graph*` to reword
+its subject. Commit rows are `hash author graph subject`; hash and author are
+padded so the graph starts in one column, while the graph itself is not padded
+so the message stays immediately after it. Every commit node is `o`.
 Lazygit-style pipe cells join merge rails instead of leaving broken spans such
 as `o ─╮`:
 

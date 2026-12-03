@@ -139,6 +139,8 @@
     ":git-commit"
     "C"
     ":git-commit-amend"
+    "R"
+    ":git-graph-reword"
     "S"
     ":git-stage-all"
     "U"
@@ -586,6 +588,34 @@
             [else (loop (cdr commits))]))
         #false))
     #false))
+
+(define (commit-by-short-hash short-hash)
+  (if (and *xit-dir* short-hash)
+    (let loop ([commits (git-recent-commits *xit-dir*)])
+      (cond
+        [(null? commits) #false]
+        [(string=? short-hash (hash-ref (car commits) 'hash)) (car commits)]
+        [else (loop (cdr commits))]))
+    #false))
+
+(define (current-status-buffer-commit)
+  (let ([target (current-buffer-target)])
+    (if (eq? (hash-ref target 'type) 'commit)
+      (commit-by-short-hash (hash-ref target 'hash))
+      #false)))
+
+(define (current-selected-commit)
+  (let ([current (xit-current-doc-id)])
+    (cond
+      [(and current
+         (equal? current *xit-graph-doc-id*)
+         (graph-buffer-alive?))
+        (current-graph-buffer-commit)]
+      [(and current
+         (equal? current *xit-doc-id*)
+         (git-buffer-alive?))
+        (current-status-buffer-commit)]
+      [else #false])))
 
 ;; Remove duplicate line numbers, keeping their original order.
 (define (xit-unique-lines lines)
@@ -2173,30 +2203,28 @@
   void)
 
 ;;@doc
-;; Reword the commit under the cursor in the graph
+;; Reword the commit under the cursor in either commit graph view
 (define (git-graph-reword)
   (unless *xit-dir*
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
-  (if (not (graph-buffer-alive?))
-    (xit-error "No active graph buffer")
-    (let ([commit (current-graph-buffer-commit)])
-      (if commit
-        (xit-modal-input!
-          " Reword commit "
-          (string-append "New subject for " (hash-ref commit 'hash) ": ")
-          (hash-ref commit 'subject)
-          (lambda (subject)
-            (when subject
-              (let ([res (git-commit-reword! *xit-dir*
-                          (hash-ref commit 'full)
-                          (trim subject))])
-                (if (hash-ref res 'success)
-                  (begin
-                    (xit-info (hash-ref res 'message))
-                    (xit-refresh-open-buffers!)
-                    (xit-reload-all!))
-                  (xit-error (hash-ref res 'message)))))))
-        (xit-error "No commit under cursor"))))
+  (let ([commit (current-selected-commit)])
+    (if commit
+      (xit-modal-input!
+        " Reword commit "
+        (string-append "New subject for " (hash-ref commit 'hash) ": ")
+        (hash-ref commit 'subject)
+        (lambda (subject)
+          (when subject
+            (let ([res (git-commit-reword! *xit-dir*
+                        (hash-ref commit 'full)
+                        (trim subject))])
+              (if (hash-ref res 'success)
+                (begin
+                  (xit-info (hash-ref res 'message))
+                  (xit-refresh-open-buffers!)
+                  (xit-reload-all!))
+                (xit-error (hash-ref res 'message)))))))
+      (xit-error "No commit under cursor")))
   void)
 
 ;;@doc

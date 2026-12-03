@@ -1557,6 +1557,7 @@
         (emit! "  In *git-diff*: v split; s accept; V+j,s both; u reopen; S save")
         (emit! "  c        Open commit editor; :w writes and commits")
         (emit! "  C        Amend last commit")
+        (emit! "  R        Reword commit subject under cursor in Commit Graph")
         (emit! "  S        Stage all changes")
         (emit! "  U        Unstage all changes")
         (emit! "  P        Git push")
@@ -1567,7 +1568,7 @@
         (emit! "  q        Close git buffer")
         (emit! ""))
       (begin
-        (emit! "Keys:    [s] stage  [u] unstage  [D] discard  [B] branches  [tab] fold  [ret] conflict  [?] help")
+        (emit! "Keys:    [s] stage  [u] unstage  [D] discard  [R] reword commit  [B] branches  [tab] fold  [ret] conflict  [?] help")
         (emit! "")))
 
     ;; Unmerged (Conflicts)
