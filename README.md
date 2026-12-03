@@ -59,7 +59,7 @@ handled literally, so no manual quoting is needed.
 | Open file | `o` |
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
-| Reword selected commit subject | `R` in `*git-graph*` |
+| Reword selected commit title and body | `R` on a commit in `*git*` or `*git-graph*` |
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
@@ -121,7 +121,10 @@ on the right; press `v` again to return to one buffer.
 The `Head:` line shows the current branch, upstream, ahead/behind counts and
 whether it needs a push or pull. The `Commit Graph` section shows the full
 history of every local branch, with remote-only commits and remote decorations
-hidden. Commit rows are `hash author graph subject`; hash and author are padded
+hidden. Press `R` on a commit row in this section or in `*git-graph*` to open
+its complete message in `*git-commit*`. Edit long title lines with normal
+Helix movement and add or change body lines as needed; `:w` saves and `q`
+cancels. Commit rows are `hash author graph subject`; hash and author are padded
 so the graph starts in one column, while the graph itself is not padded so the
 message stays immediately after it. Every commit node is `o`.
 Lazygit-style pipe cells join merge rails instead of leaving broken spans such
@@ -184,6 +187,7 @@ request is needed and the workflow remains available offline.
 | Diff current branch against selected (`current...selected`) | `tab` |
 | Create from the checked-out branch or check out a remote branch | `c` |
 | Delete selected branch | `D` |
+| Rename selected local branch | `R` |
 | Merge selected branch into current branch | `M` |
 | Pull / push checked-out branch | `p` / `P` |
 | Fetch and refresh / close / help | `r` / `q` / `?` |
@@ -192,11 +196,12 @@ Delete and discard require typed confirmation before they run. Branch deletion
 uses `git branch -D`; deleting the current branch is still refused. Merging uses
 `git merge --no-ff --no-edit -m "Merge branch '<branch>'"`, so even a
 fast-forward merge creates a merge commit with that message and the branch
-stays visible in the graph. The full graph in `*git-graph*` can be refreshed
-with `r`, and closed with `q`. Select a commit row and press `R` to edit its
-subject while preserving the message body. Rewording `HEAD` amends it; older
-commits are rebased only when they are linear ancestors of the checked-out
-branch. Merge commits and commits from another branch are refused.
+stays visible in the graph. Press `R` on a local branch to open a rename input
+prefilled with its current name; the instruction to enter a new name appears in
+the window title. The full graph in `*git-graph*` can be refreshed with `r`,
+and closed with `q`. Rewording `HEAD` amends it; older commits are rebased only
+when they are linear ancestors of the checked-out branch. Merge commits and
+commits from another branch are refused.
 
 ## Highlighting
 
