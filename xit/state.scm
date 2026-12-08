@@ -100,7 +100,7 @@
     "s" ":xit-ui-action stage"
     "u" ":xit-ui-action unstage"
     "D" ":xit-ui-action discard"
-    "ret" ":xit-ui-action fold-toggle"
+    "ret" ":xit-ui-action activate-target"
     "tab" ":xit-ui-action fold-toggle"
     "o" ":xit-ui-action open"
     "O" ":xit-ui-action resolve-ours"
@@ -162,10 +162,12 @@
             "v" ":xit-ui-action diff-toggle-split"
             "n" ":xit-ui-action conflict-next"
             "p" ":xit-ui-action conflict-prev"
+            "s" ":xit-ui-action conflict-stage-block"
+            "u" ":xit-ui-action conflict-undo"
             "O" ":xit-ui-action conflict-ours"
             "T" ":xit-ui-action conflict-theirs"
             "B" ":xit-ui-action conflict-both"
-            "s" ":xit-ui-action conflict-save")])
+            "S" ":xit-ui-action conflict-save")])
     (hash "normal" keys "select" keys)))
 
 (define (xit-install-buffer-keymap! label bindings)

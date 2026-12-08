@@ -57,7 +57,8 @@ handled literally, so no manual quoting is needed.
 | Abort commit | `q` (Esc stays native and never aborts) |
 | Discard changes / selection | `D` |
 | View diff in `*git-diff*` | `:git-diff` (or `:Git diff`); selected files via `:git-diff-selection` |
-| Fold / unfold a file's diff inline | `ret` or `tab` |
+| Fold / unfold a file's diff inline | `tab` |
+| Open conflict resolver for an unmerged file | `ret` |
 | Open file | `o` |
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
@@ -79,9 +80,10 @@ For selection staging, use normal Helix selection (`v`, `V`, `C-j`, multiple
 cursors) over file lines, then press `s`, `u`, or `D` to stage, unstage, or
 discard those files. To view a combined diff of a selection, use
 `:git-diff-selection`. A folded file shows `>` before its name; press `tab` to
-unfold it into `v` and show its diff directly underneath. Press `ret` to open a
-conflict diff for an unmerged file. The `d` key is intentionally unbound; diffs
-stay accessible via commands and inline folds.
+unfold it into `v` and show its diff directly underneath. Press `ret` on an
+unmerged/conflicted file to open the conflict resolver (Enter does not fold
+diffs). The `d` key is intentionally unbound; diffs stay accessible via
+commands and inline folds.
 
 More keys in `*git*`: `C` amend commit, `S` / `U` stage or unstage all,
 `P` / `p` push or pull. On first push, or when a branch
@@ -91,7 +93,7 @@ still points at the upstream of the branch it was created from, xit uses
 from disk.
 
 During a merge, `*git*` shows `Merging: <branch> (N unresolved)`. Press `tab` on
-an unmerged file to toggle its inline conflict diff; press `ret` or `:git-diff`
+an unmerged file to toggle its inline conflict diff; press `ret` (or `:git-diff`)
 to open the block resolver. Pressing `s` on an unmerged file also opens the
 resolver instead of staging raw conflict markers.
 
