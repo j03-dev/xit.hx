@@ -100,7 +100,7 @@
     "s" ":xit-ui-action stage"
     "u" ":xit-ui-action unstage"
     "D" ":xit-ui-action discard"
-    "ret" ":xit-ui-action fold-toggle"
+    "ret" ":xit-ui-action activate-target"
     "tab" ":xit-ui-action fold-toggle"
     "o" ":xit-ui-action open"
     "O" ":xit-ui-action resolve-ours"
