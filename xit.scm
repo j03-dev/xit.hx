@@ -482,6 +482,8 @@
     (cons "diff-toggle-split" git-diff-toggle-split)
     (cons "conflict-next" git-conflict-next)
     (cons "conflict-prev" git-conflict-prev)
+    (cons "conflict-stage-block" git-conflict-stage-block)
+    (cons "conflict-undo" git-conflict-undo)
     (cons "conflict-ours" git-conflict-ours)
     (cons "conflict-theirs" git-conflict-theirs)
     (cons "conflict-both" git-conflict-both)

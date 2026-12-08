@@ -162,10 +162,12 @@
             "v" ":xit-ui-action diff-toggle-split"
             "n" ":xit-ui-action conflict-next"
             "p" ":xit-ui-action conflict-prev"
+            "s" ":xit-ui-action conflict-stage-block"
+            "u" ":xit-ui-action conflict-undo"
             "O" ":xit-ui-action conflict-ours"
             "T" ":xit-ui-action conflict-theirs"
             "B" ":xit-ui-action conflict-both"
-            "s" ":xit-ui-action conflict-save")])
+            "S" ":xit-ui-action conflict-save")])
     (hash "normal" keys "select" keys)))
 
 (define (xit-install-buffer-keymap! label bindings)
