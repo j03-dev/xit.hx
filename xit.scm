@@ -208,11 +208,14 @@
     (xit-error "No active git buffer"))
   (when (git-buffer-alive?)
     (let ([target (current-buffer-target)])
-      (if (xit-unmerged-target? target)
-        (xit-open-conflict-targets (list target))
-        (begin
+      (cond
+        [(xit-unmerged-target? target)
+          (xit-open-conflict-targets (list target))]
+        [(eq? (hash-ref target 'type) 'commit)
+          (git-diff)]
+        [else
           (refresh-git-buffer!)
-          (xit-info "Enter opens conflicts only; press tab to fold/unfold diff"))))))
+          (xit-info "Enter opens conflicts only; press tab to fold/unfold diff")]))))
 
 ;;@doc
 ;; Unstage file or section under cursor, or all selected files when a selection
