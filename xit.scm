@@ -201,7 +201,8 @@
               (xit-error (hash-ref res 'message)))))))))
 
 ;;@doc
-;; Enter opens the block conflict diff; tab still toggles the inline diff.
+;; Enter opens the block conflict diff for an unmerged/conflicted target.
+;; Tab is the only key that folds/unfolds inline diffs.
 (define (git-activate-target)
   (unless (git-buffer-alive?)
     (xit-error "No active git buffer"))
@@ -209,7 +210,9 @@
     (let ([target (current-buffer-target)])
       (if (xit-unmerged-target? target)
         (xit-open-conflict-targets (list target))
-        (git-fold-toggle)))))
+        (begin
+          (refresh-git-buffer!)
+          (xit-info "Enter opens conflicts only; press tab to fold/unfold diff"))))))
 
 ;;@doc
 ;; Unstage file or section under cursor, or all selected files when a selection
@@ -446,6 +449,7 @@
     (cons "stage" git-stage)
     (cons "unstage" git-unstage)
     (cons "discard" git-discard)
+    (cons "activate-target" git-activate-target)
     (cons "fold-toggle" git-fold-toggle)
     (cons "open" git-open)
     (cons "resolve-ours" git-resolve-ours)
@@ -478,6 +482,8 @@
     (cons "diff-toggle-split" git-diff-toggle-split)
     (cons "conflict-next" git-conflict-next)
     (cons "conflict-prev" git-conflict-prev)
+    (cons "conflict-stage-block" git-conflict-stage-block)
+    (cons "conflict-undo" git-conflict-undo)
     (cons "conflict-ours" git-conflict-ours)
     (cons "conflict-theirs" git-conflict-theirs)
     (cons "conflict-both" git-conflict-both)

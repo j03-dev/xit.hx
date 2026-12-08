@@ -51,6 +51,7 @@
             '(("stage" "git-stage")
               ("unstage" "git-unstage")
               ("discard" "git-discard")
+              ("activate-target" "git-activate-target")
               ("fold-toggle" "git-fold-toggle")
               ("open" "git-open")
               ("resolve-ours" "git-resolve-ours")
