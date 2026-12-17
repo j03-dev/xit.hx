@@ -278,6 +278,7 @@
 ;;@doc
 ;; Ask for confirmation before discarding the file/section under cursor, or
 ;; every selected file when a Helix selection spans multiple lines.
+;; On a commit line, confirms and drops (deletes) that commit from history.
 (define (git-discard)
   (unless (git-buffer-alive?)
     (xit-error "No active git buffer"))
@@ -287,40 +288,57 @@
            [targets (if multi?
                      (targets-for-lines line-numbers)
                      (list (current-buffer-target)))]
+           [commit-targets (filter (lambda (target)
+                                    (eq? (hash-ref target 'type) 'commit))
+                            targets)]
            [entries (filter (lambda (target)
                              (eq? (hash-ref target 'type) 'entry))
-                     targets)]
-           [label (cond
-                   [multi?
-                     (string-append "Discard "
-                       (number->string (length entries))
-                       " selected file(s)?")]
-                   [(pair? entries)
-                     (string-append "Discard " (hash-ref (car entries) 'path)
-                       "?")]
-                   [else "Discard this section?"])])
-      (if (and multi? (null? entries))
-        (xit-error "Nothing to discard in selection")
-        (xit-modal-confirm! " Discard " label
-          (lambda (confirmed?)
-            (when confirmed?
-              (let* ([chosen (if multi? entries targets)]
-                     [results (map (lambda (target)
-                                    (git-discard-target! *xit-dir* target))
-                               chosen)]
-                     [failed (filter (lambda (res)
-                                      (not (hash-ref res 'success)))
-                              results)])
-                (if (null? failed)
-                  (begin
-                    (xit-info
-                      (if multi?
-                        (string-append "Discarded "
-                          (number->string (length results))
-                          " file(s)")
-                        (hash-ref (car results) 'message)))
-                    (refresh-git-buffer!))
-                  (xit-error (hash-ref (car failed) 'message))))))))))
+                     targets)])
+      (if (and (not multi?) (pair? commit-targets))
+        (let* ([commit (car commit-targets)]
+               [hash (hash-ref commit 'hash)]
+               [subject (hash-ref commit 'subject)])
+          (xit-modal-confirm! " Drop commit "
+            (string-append "Drop " hash " " subject "?")
+            (lambda (confirmed?)
+              (when confirmed?
+                (let ([res (git-commit-drop! *xit-dir* hash)])
+                  (if (hash-ref res 'success)
+                    (begin
+                      (xit-info (hash-ref res 'message))
+                      (refresh-git-buffer!))
+                    (xit-error (hash-ref res 'message))))))))
+        (let ([label (cond
+                      [multi?
+                        (string-append "Discard "
+                          (number->string (length entries))
+                          " selected file(s)?")]
+                      [(pair? entries)
+                        (string-append "Discard " (hash-ref (car entries) 'path)
+                          "?")]
+                      [else "Discard this section?"])])
+          (if (and multi? (null? entries))
+            (xit-error "Nothing to discard in selection")
+            (xit-modal-confirm! " Discard " label
+              (lambda (confirmed?)
+                (when confirmed?
+                  (let* ([chosen (if multi? entries targets)]
+                         [results (map (lambda (target)
+                                        (git-discard-target! *xit-dir* target))
+                                   chosen)]
+                         [failed (filter (lambda (res)
+                                          (not (hash-ref res 'success)))
+                                  results)])
+                    (if (null? failed)
+                      (begin
+                        (xit-info
+                          (if multi?
+                            (string-append "Discarded "
+                              (number->string (length results))
+                              " file(s)")
+                            (hash-ref (car results) 'message)))
+                        (refresh-git-buffer!))
+                      (xit-error (hash-ref (car failed) 'message))))))))))))
   void)
 
 ;;@doc
@@ -447,6 +465,29 @@
   (register-hook 'terminal-focus-gained
     (lambda () (xit-auto-refresh!))))
 
+;;@doc
+;; Drop (delete) the selected commit in the graph/status commit view
+(define (git-graph-drop)
+  (unless *xit-dir*
+    (set! *xit-dir* (git-repo-root (get-helix-cwd))))
+  (let ([commit (current-selected-commit)])
+    (if commit
+      (let ([hash (hash-ref commit 'full)]
+            [short (hash-ref commit 'hash)]
+            [subject (hash-ref commit 'subject)])
+        (xit-modal-confirm! " Drop commit "
+          (string-append "Drop " short " " subject "?")
+          (lambda (confirmed?)
+            (when confirmed?
+              (let ([res (git-commit-drop! *xit-dir* hash)])
+                (if (hash-ref res 'success)
+                  (begin
+                    (xit-info (hash-ref res 'message))
+                    (xit-refresh-open-buffers!))
+                  (xit-error (hash-ref res 'message))))))))
+      (xit-error "No commit under cursor")))
+  void)
+
 (define XIT-UI-ACTIONS
   (list
     (cons "stage" git-stage)
@@ -462,6 +503,7 @@
     (cons "commit" git-commit)
     (cons "commit-amend" git-commit-amend)
     (cons "graph-reword" git-graph-reword)
+    (cons "graph-drop" git-graph-drop)
     (cons "stage-all" git-stage-all)
     (cons "unstage-all" git-unstage-all)
     (cons "push" git-push)
