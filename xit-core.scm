@@ -211,6 +211,11 @@
             [else (loop (+ i 1))])))
       "")))
 
+;; Git commands must never prompt on the terminal Helix is using. Callers may
+;; still override these defaults through the optional ENV argument.
+(define git-default-env
+  (list (cons "GIT_TERMINAL_PROMPT" "0")))
+
 ;; Execute a git command in the given directory. ENV is an optional list of
 ;; (name . value) pairs applied to the spawned process only.
 (define (git-exec dir args [env '()])
@@ -219,8 +224,9 @@
              (lambda (pair command-value)
                (with-env-var command-value (car pair) (cdr pair)))
              (command "git" (cons "-C" (cons dir args)))
-             env)]
+             (append git-default-env env))]
          [proc (~> cmd
+                (with-stdin (open-input-file "/dev/null"))
                 with-stdout-piped
                 with-stderr-piped
                 spawn-process)])

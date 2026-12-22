@@ -251,7 +251,7 @@
     (xit-test-assert! (member "origin/topic" (git-remote-branch-sources repo))
       "show fetched remote branch as a source")
     (xit-test-assert! (hash-ref (git-branch-checkout! repo "origin/topic")
-                          'success)
+                       'success)
       "check out remote branch as local tracking branch")
     (xit-test-equal! "topic" (hash-ref (git-head-info repo) 'branch)
       "remote checkout switches to local tracking branch")
@@ -273,7 +273,7 @@
     (xit-write-text! path "base\n")
     (xit-commit-all! repo "abort base")
     (xit-test-assert! (hash-ref (git-branch-create! repo "incoming" "main")
-                          'success)
+                       'success)
       "create branch for abort workflow")
     (xit-write-text! path "incoming\n")
     (xit-commit-all! repo "incoming change")
@@ -307,7 +307,7 @@
       (xit-write-text! tracked "two\n")
       (xit-commit-all! repo "new subject")
       (let ([result (git-commit-reword! repo old-hash
-                      "rewritten old subject\n\nrewritten body")])
+                     "rewritten old subject\n\nrewritten body")])
         (xit-test-assert! (hash-ref result 'success)
           (string-append "reword linear ancestor commit: "
             (hash-ref result 'message))))
@@ -353,6 +353,31 @@
         "refuse rewording older merge commit"))
     void))
 
+(define (xit-run-git-process-safety-tests root)
+  (let* ([repo (xit-new-repo! root "process safety repo")]
+         [env-args '("-c" "alias.xit-env=!env" "xit-env")]
+         [stdin-args
+           '("-c"
+             "alias.xit-stdin=!sh -c 'if read line; then printf got:%s \"$line\"; else printf eof; fi'"
+             "xit-stdin")]
+         [default-env (git-exec repo env-args)]
+         [override-env (git-exec repo env-args
+                        (list (cons "GIT_TERMINAL_PROMPT" "1")))]
+         [stdin-result (git-exec repo stdin-args)])
+    (xit-test-assert! (hash-ref default-env 'ok)
+      "git-exec runs command with default process safety settings")
+    (xit-test-contains! (hash-ref default-env 'stdout) "GIT_TERMINAL_PROMPT=0"
+      "git-exec disables git terminal prompts by default")
+    (xit-test-contains! (hash-ref override-env 'stdout) "GIT_TERMINAL_PROMPT=1"
+      "git-exec allows callers to override terminal prompt setting")
+    (xit-test-not-contains! (hash-ref override-env 'stdout) "GIT_TERMINAL_PROMPT=0"
+      "git-exec override replaces the default prompt setting")
+    (xit-test-assert! (hash-ref stdin-result 'ok)
+      "git-exec completes commands that read stdin")
+    (xit-test-equal! "eof" (trim (hash-ref stdin-result 'stdout))
+      "git-exec redirects child stdin away from the Helix terminal")
+    void))
+
 (define (xit-run-workflow-tests root)
   (xit-run-status-diff-commit-tests root)
   (xit-run-branch-graph-tests root)
@@ -360,4 +385,5 @@
   (xit-run-remote-tests root)
   (xit-run-reword-tests root)
   (xit-run-merge-abort-tests root)
+  (xit-run-git-process-safety-tests root)
   void)
