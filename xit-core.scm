@@ -8,6 +8,7 @@
 
 (provide path-join
   git-exec
+  git-remote-exec
   git-repo?
   git-repo-root
   git-has-commits?
@@ -212,9 +213,21 @@
             [else (loop (+ i 1))])))
       "")))
 
-;; Execute a git command in the given directory. ENV is an optional list of
-;; (name . value) pairs applied to the spawned process only.
-(define (git-exec dir args [env '()])
+;; Git commands must never prompt on the terminal Helix is using. Callers may
+;; still override these defaults through the optional ENV argument.
+(define git-default-env
+  (list (cons "GIT_TERMINAL_PROMPT" "0")))
+
+(define git-ssh-default-command "ssh -o BatchMode=yes")
+
+(define (env-list-set? env key)
+  (if (assoc key env) #true #false))
+
+(define (parent-env-set? key)
+  (Ok? (maybe-get-env-var key)))
+
+;; Run a git command with a fully resolved child environment.
+(define (git-run dir args env)
   (let* ([cmd
            (foldl
              (lambda (pair command-value)
@@ -222,6 +235,7 @@
              (command "git" (cons "-C" (cons dir args)))
              env)]
          [proc (~> cmd
+                (with-stdin (open-input-file "/dev/null"))
                 with-stdout-piped
                 with-stderr-piped
                 spawn-process)])
@@ -251,6 +265,33 @@
         ""
         'stderr
         "Failed to spawn git process"))))
+
+(define (git-config-set? dir key env)
+  (hash-ref (git-run dir (list "config" "--get" key)
+             (append git-default-env env))
+    'ok))
+
+(define (git-ssh-command-configured? dir env)
+  (or (env-list-set? env "GIT_SSH_COMMAND")
+    (env-list-set? env "GIT_SSH")
+    (parent-env-set? "GIT_SSH_COMMAND")
+    (parent-env-set? "GIT_SSH")
+    (git-config-set? dir "core.sshCommand" env)))
+
+;; Execute a git command in the given directory. ENV is an optional list of
+;; (name . value) pairs applied to the spawned process only.
+(define (git-exec dir args [env '()])
+  (git-run dir args (append git-default-env env)))
+
+;; Remote commands need a non-interactive SSH default. GIT_SSH_COMMAND takes
+;; precedence over core.sshCommand and GIT_SSH, so only add it when no SSH
+;; command is configured by the caller, environment, or Git config.
+(define (git-remote-exec dir args [env '()])
+  (git-exec dir args
+    (if (git-ssh-command-configured? dir env)
+      env
+      (append env
+        (list (cons "GIT_SSH_COMMAND" git-ssh-default-command))))))
 
 ;; Check if a directory is inside a git working tree
 (define (git-repo? dir)
@@ -2177,7 +2218,7 @@
 
 ;; Push current branch
 (define (git-push! dir)
-  (let ([res (git-exec dir (git-push-args dir))])
+  (let ([res (git-remote-exec dir (git-push-args dir))])
     (if (hash-ref res 'ok)
       (hash 'success #true 'message "Push successful" 'output (hash-ref res 'stdout))
       (hash 'success #false 'message (if (string=? (trim (hash-ref res 'stderr)) "")
@@ -2186,7 +2227,7 @@
 
 ;; Pull current branch
 (define (git-pull! dir)
-  (let ([res (git-exec dir '("pull"))])
+  (let ([res (git-remote-exec dir '("pull"))])
     (if (hash-ref res 'ok)
       (hash 'success #true 'message "Pull successful" 'output (hash-ref res 'stdout))
       (hash 'success #false 'message (if (string=? (trim (hash-ref res 'stderr)) "")
@@ -2320,6 +2361,6 @@
     (lambda ()
       (let ([res (with-handler
                   (lambda (err) (hash 'ok #false 'stdout "" 'stderr (to-string err)))
-                  (git-exec dir args))])
+                  (git-remote-exec dir args))])
         (on-done res))))
   void)
