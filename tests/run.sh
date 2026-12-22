@@ -16,4 +16,5 @@ cp -R "$SCRIPT_DIR/../xit/." "$STEEL_HOME_DIR/cogs/xit/xit/"
 ln -s "$SCRIPT_DIR/fixtures/xit/import-smoke.scm" \
   "$STEEL_HOME_DIR/cogs/xit/xit/import-smoke.scm"
 
-STEEL_HOME="$STEEL_HOME_DIR" steel tests/run.scm
+# Give the stdin regression readable input to detect accidental inheritance.
+STEEL_HOME="$STEEL_HOME_DIR" steel tests/run.scm <<< 'xit test runner input'

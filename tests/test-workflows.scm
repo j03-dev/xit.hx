@@ -355,35 +355,50 @@
 
 (define (xit-run-git-process-safety-tests root)
   (let* ([repo (xit-new-repo! root "process safety repo")]
-         [env-args '("-c" "alias.xit-env=!env" "xit-env")]
+         [env-args
+           '("-c"
+             "alias.xit-env=!printf 'prompt=<%s> extra=<%s>' \"${GIT_TERMINAL_PROMPT-unset}\" \"${XIT_TEST_GIT_EXTRA-unset}\""
+             "xit-env")]
          [stdin-args
            '("-c"
              "alias.xit-stdin=!sh -c 'if read line; then printf got:%s \"$line\"; else printf eof; fi'"
              "xit-stdin")]
+         [prompt-enabled (list (cons "GIT_TERMINAL_PROMPT" "1"))]
          [default-env (git-exec repo env-args)]
          [override-env (git-exec repo env-args
-                        (list (cons "GIT_TERMINAL_PROMPT" "1")))]
-         [stdin-result (git-exec repo stdin-args)])
+                        (cons (cons "XIT_TEST_GIT_EXTRA" "two words")
+                          prompt-enabled))]
+         [reset-env (git-exec repo env-args '())]
+         [stdin-result (git-exec repo stdin-args)]
+         [override-stdin-result (git-exec repo stdin-args prompt-enabled)])
     (xit-test-assert! (hash-ref default-env 'ok)
       "git-exec runs command with default process safety settings")
-    (xit-test-contains! (hash-ref default-env 'stdout) "GIT_TERMINAL_PROMPT=0"
+    (xit-test-equal! "prompt=<0> extra=<unset>" (hash-ref default-env 'stdout)
       "git-exec disables git terminal prompts by default")
-    (xit-test-contains! (hash-ref override-env 'stdout) "GIT_TERMINAL_PROMPT=1"
-      "git-exec allows callers to override terminal prompt setting")
-    (xit-test-not-contains! (hash-ref override-env 'stdout) "GIT_TERMINAL_PROMPT=0"
-      "git-exec override replaces the default prompt setting")
+    (xit-test-assert! (hash-ref override-env 'ok)
+      "git-exec runs command with caller environment settings")
+    (xit-test-equal! "prompt=<1> extra=<two words>" (hash-ref override-env 'stdout)
+      "git-exec preserves both the prompt override and other caller settings")
+    (xit-test-assert! (hash-ref reset-env 'ok)
+      "git-exec runs command with an explicit empty environment list")
+    (xit-test-equal! (hash-ref default-env 'stdout) (hash-ref reset-env 'stdout)
+      "git-exec applies the defaults again after a call with overrides")
     (xit-test-assert! (hash-ref stdin-result 'ok)
       "git-exec completes commands that read stdin")
     (xit-test-equal! "eof" (trim (hash-ref stdin-result 'stdout))
       "git-exec redirects child stdin away from the Helix terminal")
+    (xit-test-assert! (hash-ref override-stdin-result 'ok)
+      "git-exec completes a stdin reader even with prompts enabled")
+    (xit-test-equal! "eof" (trim (hash-ref override-stdin-result 'stdout))
+      "git-exec still redirects stdin when the caller enables terminal prompts")
     void))
 
 (define (xit-run-workflow-tests root)
+  (xit-run-git-process-safety-tests root)
   (xit-run-status-diff-commit-tests root)
   (xit-run-branch-graph-tests root)
   (xit-run-conflict-tests root)
   (xit-run-remote-tests root)
   (xit-run-reword-tests root)
   (xit-run-merge-abort-tests root)
-  (xit-run-git-process-safety-tests root)
   void)
