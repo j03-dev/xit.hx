@@ -8,6 +8,7 @@
   xit-test-not-contains!
   xit-test-count
   xit-with-temp-dir
+  xit-run-process
   xit-git-ok!
   xit-configure-repo!
   xit-new-repo!
@@ -29,7 +30,8 @@
 (define (xit-test-equal! expected actual label)
   (xit-test-assert! (equal? expected actual)
     (string-append label " (expected " (to-string expected) ", got "
-      (to-string actual) ")")))
+      (to-string actual)
+      ")")))
 
 (define (xit-test-contains! text needle label)
   (xit-test-assert!
@@ -72,7 +74,7 @@
 (define (xit-strip-newline text)
   (let ([length (string-length text)])
     (if (and (> length 0)
-          (char=? (string-ref text (- length 1)) #\newline))
+         (char=? (string-ref text (- length 1)) #\newline))
       (substring text 0 (- length 1))
       text)))
 
@@ -85,9 +87,9 @@
            (xit-run-process "mktemp" '("-d" "/tmp/xit.hx-test.XXXXXX"))]
          [root (xit-strip-newline (hash-ref created 'stdout))])
     (unless (and (hash-ref created 'ok)
-              (xit-prefix? root "/tmp/xit.hx-test."))
+             (xit-prefix? root "/tmp/xit.hx-test."))
       (error (string-append "Could not create isolated test directory: "
-               (hash-ref created 'stderr))))
+              (hash-ref created 'stderr))))
     (dynamic-wind
       (lambda () void)
       (lambda () (thunk root))
@@ -99,7 +101,7 @@
   (let ([result (git-exec dir args)])
     (unless (hash-ref result 'ok)
       (error (string-append "git " (string-join args " ") " failed: "
-               (hash-ref result 'stderr))))
+              (hash-ref result 'stderr))))
     result))
 
 (define (xit-configure-repo! dir)
