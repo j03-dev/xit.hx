@@ -8,6 +8,7 @@
 
 (provide path-join
   git-exec
+  git-remote-exec
   git-repo?
   git-repo-root
   git-has-commits?
@@ -42,6 +43,7 @@
   git-branch-rename!
   git-branch-merge!
   git-commit-reword!
+  git-commit-drop!
   git-merge-in-progress?
   git-merge-branch-name
   git-merge-continue!
@@ -211,9 +213,21 @@
             [else (loop (+ i 1))])))
       "")))
 
-;; Execute a git command in the given directory. ENV is an optional list of
-;; (name . value) pairs applied to the spawned process only.
-(define (git-exec dir args [env '()])
+;; Git commands must never prompt on the terminal Helix is using. Callers may
+;; still override these defaults through the optional ENV argument.
+(define git-default-env
+  (list (cons "GIT_TERMINAL_PROMPT" "0")))
+
+(define git-ssh-default-command "ssh -o BatchMode=yes")
+
+(define (env-list-set? env key)
+  (if (assoc key env) #true #false))
+
+(define (parent-env-set? key)
+  (Ok? (maybe-get-env-var key)))
+
+;; Run a git command with a fully resolved child environment.
+(define (git-run dir args env)
   (let* ([cmd
            (foldl
              (lambda (pair command-value)
@@ -221,6 +235,7 @@
              (command "git" (cons "-C" (cons dir args)))
              env)]
          [proc (~> cmd
+                (with-stdin (open-input-file "/dev/null"))
                 with-stdout-piped
                 with-stderr-piped
                 spawn-process)])
@@ -250,6 +265,33 @@
         ""
         'stderr
         "Failed to spawn git process"))))
+
+(define (git-config-set? dir key env)
+  (hash-ref (git-run dir (list "config" "--get" key)
+             (append git-default-env env))
+    'ok))
+
+(define (git-ssh-command-configured? dir env)
+  (or (env-list-set? env "GIT_SSH_COMMAND")
+    (env-list-set? env "GIT_SSH")
+    (parent-env-set? "GIT_SSH_COMMAND")
+    (parent-env-set? "GIT_SSH")
+    (git-config-set? dir "core.sshCommand" env)))
+
+;; Execute a git command in the given directory. ENV is an optional list of
+;; (name . value) pairs applied to the spawned process only.
+(define (git-exec dir args [env '()])
+  (git-run dir args (append git-default-env env)))
+
+;; Remote commands need a non-interactive SSH default. GIT_SSH_COMMAND takes
+;; precedence over core.sshCommand and GIT_SSH, so only add it when no SSH
+;; command is configured by the caller, environment, or Git config.
+(define (git-remote-exec dir args [env '()])
+  (git-exec dir args
+    (if (git-ssh-command-configured? dir env)
+      env
+      (append env
+        (list (cons "GIT_SSH_COMMAND" git-ssh-default-command))))))
 
 ;; Check if a directory is inside a git working tree
 (define (git-repo? dir)
@@ -1252,6 +1294,114 @@
                     [else
                       (git-commit-rewrite-rebase! dir target message)]))))))])))
 
+;; Drop (delete) a commit from the current branch history. HEAD is removed with
+;; `git reset --keep` so local uncommitted changes are preserved when possible.
+;; Older commits are dropped via an interactive rebase. Merge commits and commits
+;; not on the current branch are rejected to avoid surprising history rewrites.
+(define (git-commit-drop! dir commit-hash)
+  (let ([target (trim commit-hash)])
+    (cond
+      [(string=? target "")
+        (hash 'success #false 'message "No commit selected")]
+      [else
+        (let ([exists (git-exec dir
+                       (list "cat-file" "-e" (string-append target "^{commit}")))])
+          (if (not (hash-ref exists 'ok))
+            (hash 'success #false
+              'message
+              (string-append "Commit not found: " target))
+            (let ([head (git-head-hash dir)])
+              (if (and head
+                   (or (string=? head target)
+                     (starts-with? head target)
+                     (starts-with? target head)))
+                (let ([parent (git-exec dir
+                               (list "rev-parse" "--verify" (string-append target "^")))])
+                  (if (not (hash-ref parent 'ok))
+                    (hash 'success #false
+                      'message
+                      "Cannot drop the initial commit")
+                    (let ([res (git-exec dir
+                                (list "reset" "--keep" (string-append target "^")))])
+                      (if (hash-ref res 'ok)
+                        (hash 'success #true
+                          'message
+                          (string-append "Dropped commit: "
+                            (substring target 0 (min 7 (string-length target)))))
+                        (hash 'success #false
+                          'message
+                          (let ([err (trim (hash-ref res 'stderr))])
+                            (if (string=? err "")
+                              "Failed to drop commit"
+                              err)))))))
+                (let* ([parents-res (git-exec dir
+                                     (list "rev-list" "--parents" "-n" "1"
+                                       target))]
+                       [parents (if (hash-ref parents-res 'ok)
+                                 (split-whitespace
+                                   (trim (hash-ref parents-res 'stdout)))
+                                 '())]
+                       [ancestor? (hash-ref (git-exec dir
+                                             (list "merge-base"
+                                               "--is-ancestor"
+                                               target
+                                               "HEAD"))
+                                   'ok)])
+                  (cond
+                    [(> (length parents) 2)
+                      (hash 'success #false
+                        'message
+                        "Cannot drop a merge commit")]
+                    [(not ancestor?)
+                      (hash 'success #false
+                        'message
+                        "Cannot drop a commit from another branch; check out its branch first")]
+                    [else
+                      (let* ([seq-path (git-internal-path dir "xit-drop-sequence-editor.sh")]
+                             [seq-script
+                               (string-append
+                                 "#!/bin/sh\n"
+                                 "awk -v target=\"$XIT_DROP_TARGET\" '\n"
+                                 "  BEGIN { done = 0 }\n"
+                                 "  !done && $1 == \"pick\" && (index(target, $2) == 1 || index($2, target) == 1) { $1 = \"drop\"; done = 1 }\n"
+                                 "  { print }\n"
+                                 "' \"$1\" > \"$1.xit\" && mv \"$1.xit\" \"$1\"\n")]
+                             [parent (git-exec dir
+                                      (list "rev-parse" "--verify"
+                                        (string-append target "^")))]
+                             [args (if (hash-ref parent 'ok)
+                                    (list "rebase" "-i"
+                                      (string-append target "^"))
+                                    (list "rebase" "-i" "--root"))]
+                             [env (list
+                                   (cons "GIT_SEQUENCE_EDITOR"
+                                     (string-append "sh " seq-path))
+                                   (cons "XIT_DROP_TARGET" target))]
+                             [res
+                               (begin
+                                 (write-text-file! seq-path seq-script)
+                                 (git-exec dir args env))])
+                        (with-handler (lambda (_) void)
+                          (when (path-exists? seq-path) (delete-file! seq-path)))
+                        (if (hash-ref res 'ok)
+                          (hash 'success #true
+                            'message
+                            (string-append "Dropped commit: "
+                              (substring target 0 (min 7 (string-length target)))))
+                          (let* ([err (trim (hash-ref res 'stderr))]
+                                 [rebase-active?
+                                   (or (path-exists?
+                                        (git-internal-path dir "rebase-merge"))
+                                     (path-exists?
+                                       (git-internal-path dir "rebase-apply")))])
+                            (when rebase-active?
+                              (git-exec dir '("rebase" "--abort")))
+                            (hash 'success #false
+                              'message
+                              (string-append
+                                (if (string=? err "") "Drop failed" err)
+                                (if rebase-active? " (rebase aborted)" ""))))))]))))))])))
+
 ;; Conflict blocks are the regions between <<<<<<< and >>>>>>> markers.
 (define (chosen-conflict-lines choice ours theirs)
   (cond
@@ -1557,7 +1707,7 @@
         (emit! "  s        Stage file/section, or every file in selection")
         (emit! "  u        Unstage file/section, or every file in selection")
         (emit! "  v/V/C-j  Select line(s), then s to stage, u to unstage, D to discard")
-        (emit! "  D        Discard file/section/selection")
+        (emit! "  D        Discard file/section/selection, or drop commit under cursor")
         (emit! "  tab      Fold/unfold file diff; ret opens conflict resolver")
         (emit! "  o        Open file in editor")
         (emit! "  :git-diff Show diff buffer (all selected files when a selection is active)")
@@ -1577,7 +1727,7 @@
         (emit! "  q        Close git buffer")
         (emit! ""))
       (begin
-        (emit! "Keys:    [s] stage  [u] unstage  [D] discard  [R] reword commit  [B] branches  [tab] fold  [ret] conflict  [?] help")
+        (emit! "Keys:    [s] stage  [u] unstage  [D] discard/drop  [R] reword commit  [B] branches  [tab] fold  [ret] conflict  [?] help")
         (emit! "")))
 
     ;; Unmerged (Conflicts)
@@ -1694,7 +1844,7 @@
     (define (emit! line)
       (set! out-lines (cons line out-lines)))
     (emit! (string-append "Head:    " (head-display head-info)))
-    (emit! "Keys:    [r] refresh  [R] reword full commit message  [q] close")
+    (emit! "Keys:    [r] refresh  [R] reword full commit message  [D] drop commit  [q] close")
     (emit! "")
     (emit! "Branch Graph")
     (for-each emit!
@@ -2068,7 +2218,7 @@
 
 ;; Push current branch
 (define (git-push! dir)
-  (let ([res (git-exec dir (git-push-args dir))])
+  (let ([res (git-remote-exec dir (git-push-args dir))])
     (if (hash-ref res 'ok)
       (hash 'success #true 'message "Push successful" 'output (hash-ref res 'stdout))
       (hash 'success #false 'message (if (string=? (trim (hash-ref res 'stderr)) "")
@@ -2077,7 +2227,7 @@
 
 ;; Pull current branch
 (define (git-pull! dir)
-  (let ([res (git-exec dir '("pull"))])
+  (let ([res (git-remote-exec dir '("pull"))])
     (if (hash-ref res 'ok)
       (hash 'success #true 'message "Pull successful" 'output (hash-ref res 'stdout))
       (hash 'success #false 'message (if (string=? (trim (hash-ref res 'stderr)) "")
@@ -2211,6 +2361,6 @@
     (lambda ()
       (let ([res (with-handler
                   (lambda (err) (hash 'ok #false 'stdout "" 'stderr (to-string err)))
-                  (git-exec dir args))])
+                  (git-remote-exec dir args))])
         (on-done res))))
   void)

@@ -251,7 +251,7 @@
     (xit-test-assert! (member "origin/topic" (git-remote-branch-sources repo))
       "show fetched remote branch as a source")
     (xit-test-assert! (hash-ref (git-branch-checkout! repo "origin/topic")
-                          'success)
+                       'success)
       "check out remote branch as local tracking branch")
     (xit-test-equal! "topic" (hash-ref (git-head-info repo) 'branch)
       "remote checkout switches to local tracking branch")
@@ -273,7 +273,7 @@
     (xit-write-text! path "base\n")
     (xit-commit-all! repo "abort base")
     (xit-test-assert! (hash-ref (git-branch-create! repo "incoming" "main")
-                          'success)
+                       'success)
       "create branch for abort workflow")
     (xit-write-text! path "incoming\n")
     (xit-commit-all! repo "incoming change")
@@ -307,7 +307,7 @@
       (xit-write-text! tracked "two\n")
       (xit-commit-all! repo "new subject")
       (let ([result (git-commit-reword! repo old-hash
-                      "rewritten old subject\n\nrewritten body")])
+                     "rewritten old subject\n\nrewritten body")])
         (xit-test-assert! (hash-ref result 'success)
           (string-append "reword linear ancestor commit: "
             (hash-ref result 'message))))
@@ -353,7 +353,102 @@
         "refuse rewording older merge commit"))
     void))
 
+(define (xit-run-git-process-safety-tests root)
+  (let* ([repo (xit-new-repo! root "process safety repo")]
+         [env-args
+           '("-c"
+             "alias.xit-env=!printf 'prompt=<%s> extra=<%s>' \"${GIT_TERMINAL_PROMPT-unset}\" \"${XIT_TEST_GIT_EXTRA-unset}\""
+             "xit-env")]
+         [remote-env-args
+           '("-c"
+             "alias.xit-remote-env=!printf 'prompt=<%s> ssh=<%s> git_ssh=<%s>' \"${GIT_TERMINAL_PROMPT-unset}\" \"${GIT_SSH_COMMAND-unset}\" \"${GIT_SSH-unset}\""
+             "xit-remote-env")]
+         [stdin-args
+           '("-c"
+             "alias.xit-stdin=!sh -c 'if read line; then printf got:%s \"$line\"; else printf eof; fi'"
+             "xit-stdin")]
+         [prompt-enabled (list (cons "GIT_TERMINAL_PROMPT" "1"))]
+         [default-env (git-exec repo env-args)]
+         [override-env (git-exec repo env-args
+                        (cons (cons "XIT_TEST_GIT_EXTRA" "two words")
+                          prompt-enabled))]
+         [reset-env (git-exec repo env-args '())]
+         [stdin-result (git-exec repo stdin-args)]
+         [override-stdin-result (git-exec repo stdin-args prompt-enabled)]
+         [remote-default (git-remote-exec repo remote-env-args)]
+         [remote-caller-ssh
+           (git-remote-exec repo remote-env-args
+             (list (cons "GIT_SSH_COMMAND" "custom-ssh")))]
+         [remote-caller-git-ssh
+           (git-remote-exec repo remote-env-args
+             (list (cons "GIT_SSH" "custom-git-ssh")))]
+         [fake-bin (path-join root "fake-ssh-bin")]
+         [fake-ssh (path-join fake-bin "ssh")]
+         [ssh-log (path-join root "ssh-args.log")]
+         [path-value (env-var "PATH")])
+    (xit-test-assert! (hash-ref default-env 'ok)
+      "git-exec runs command with default process safety settings")
+    (xit-test-equal! "prompt=<0> extra=<unset>" (hash-ref default-env 'stdout)
+      "git-exec disables git terminal prompts by default")
+    (xit-test-assert! (hash-ref override-env 'ok)
+      "git-exec runs command with caller environment settings")
+    (xit-test-equal! "prompt=<1> extra=<two words>" (hash-ref override-env 'stdout)
+      "git-exec preserves both the prompt override and other caller settings")
+    (xit-test-assert! (hash-ref reset-env 'ok)
+      "git-exec runs command with an explicit empty environment list")
+    (xit-test-equal! (hash-ref default-env 'stdout) (hash-ref reset-env 'stdout)
+      "git-exec applies the defaults again after a call with overrides")
+    (xit-test-assert! (hash-ref stdin-result 'ok)
+      "git-exec completes commands that read stdin")
+    (xit-test-equal! "eof" (trim (hash-ref stdin-result 'stdout))
+      "git-exec redirects child stdin away from the Helix terminal")
+    (xit-test-assert! (hash-ref override-stdin-result 'ok)
+      "git-exec completes a stdin reader even with prompts enabled")
+    (xit-test-equal! "eof" (trim (hash-ref override-stdin-result 'stdout))
+      "git-exec still redirects stdin when the caller enables terminal prompts")
+    (xit-test-assert! (hash-ref remote-default 'ok)
+      "git-remote-exec runs remote safety alias")
+    (xit-test-equal!
+      "prompt=<0> ssh=<ssh -o BatchMode=yes> git_ssh=<unset>"
+      (trim (hash-ref remote-default 'stdout))
+      "git-remote-exec adds a non-interactive SSH default")
+    (xit-test-equal!
+      "prompt=<0> ssh=<custom-ssh> git_ssh=<unset>"
+      (trim (hash-ref remote-caller-ssh 'stdout))
+      "git-remote-exec preserves caller GIT_SSH_COMMAND")
+    (xit-test-equal!
+      "prompt=<0> ssh=<unset> git_ssh=<custom-git-ssh>"
+      (trim (hash-ref remote-caller-git-ssh 'stdout))
+      "git-remote-exec does not override caller GIT_SSH")
+    (xit-git-ok! repo '("config" "core.sshCommand" "config-ssh"))
+    (xit-test-equal!
+      "prompt=<0> ssh=<unset> git_ssh=<unset>"
+      (trim (hash-ref (git-remote-exec repo remote-env-args) 'stdout))
+      "git-remote-exec respects configured core.sshCommand")
+    (xit-git-ok! repo '("config" "--unset" "core.sshCommand"))
+    (xit-test-assert! (hash-ref
+                       (xit-run-process "mkdir" (list "-p" fake-bin))
+                       'ok)
+      "create fake ssh directory")
+    (xit-write-text! fake-ssh
+      "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$XIT_SSH_LOG\"\nexit 1\n")
+    (xit-test-assert! (hash-ref
+                       (xit-run-process "chmod" (list "+x" fake-ssh))
+                       'ok)
+      "mark fake ssh executable")
+    (let ([result
+            (git-remote-exec repo
+              '("ls-remote" "ssh://example.invalid/repo")
+              (list (cons "PATH" (string-append fake-bin ":" path-value))
+                (cons "XIT_SSH_LOG" ssh-log)))])
+      (xit-test-assert! (not (hash-ref result 'ok))
+        "remote command with unreachable SSH host fails")
+      (xit-test-contains! (xit-read-text ssh-log) "BatchMode=yes"
+        "git-remote-exec invokes ssh in non-interactive batch mode"))
+    void))
+
 (define (xit-run-workflow-tests root)
+  (xit-run-git-process-safety-tests root)
   (xit-run-status-diff-commit-tests root)
   (xit-run-branch-graph-tests root)
   (xit-run-conflict-tests root)
