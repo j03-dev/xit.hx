@@ -9,6 +9,7 @@
 (require "xit/xit/state.scm")
 (require "xit/xit/status.scm")
 (require "xit/xit/commit.scm")
+(require "xit/xit/branches.scm")
 (require "xit/xit-core.scm")
 
 (provide graph-buffer-alive?
@@ -18,6 +19,7 @@
   git-branch-graph
   git-graph-refresh
   git-graph-reword
+  git-graph-tag
   git-graph-close)
 
 (define *xit-graph-doc-id* #false)
@@ -151,6 +153,40 @@
         (if (hash-ref res 'ok)
           (open-commit-buffer! #false hash (hash-ref res 'stdout))
           (xit-error (hash-ref res 'stderr))))
+      (xit-error "No commit under cursor")))
+  void)
+
+;;@doc
+;; Create a lightweight tag on the commit under the cursor and push it when
+;; an origin remote exists.
+(define (git-graph-tag)
+  (unless (xit-state-ref 'dir)
+    (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
+  (let ([commit (current-selected-commit)])
+    (if commit
+      (let* ([hash (hash-ref commit 'full)]
+             [short (hash-ref commit 'hash)]
+             [subject (hash-ref commit 'subject)])
+        (xit-modal-input!
+          " Create tag "
+          (string-append "Tag " short " " subject ": ")
+          ""
+          (lambda (name)
+            (let ([tag (trim (or name ""))])
+              (when (not (string=? tag ""))
+                (let ([res (git-tag-create! (xit-state-ref 'dir) hash tag)])
+                  (if (hash-ref res 'success)
+                    (let ([args (git-tag-push-args (xit-state-ref 'dir) tag)])
+                      (if args
+                        (begin
+                          (xit-info (hash-ref res 'message))
+                          (xit-remote! "Push tag"
+                            (string-append "Pushing tag " tag "...")
+                            (string-append "Pushed tag " tag)
+                            args))
+                        (xit-info (string-append (hash-ref res 'message)
+                                     " (no origin remote)"))))
+                    (xit-error (hash-ref res 'message)))))))))
       (xit-error "No commit under cursor")))
   void)
 

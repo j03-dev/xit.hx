@@ -63,6 +63,7 @@ handled literally, so no manual quoting is needed.
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
 | Reword selected commit title and body | `R` on a commit in `*git*` or `*git-graph*` |
+| Create a lightweight tag on selected commit | `T` in `*git-graph*` |
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
@@ -157,6 +158,11 @@ branch name uses the diff color. Tree-sitter gives hashes, authors, graph
 glyphs, commit messages and branch names separate highlight captures, so each
 uses a different color from the active Helix theme.
 
+Press `T` on a commit row in `*git-graph*` to enter a lightweight tag name for
+that commit. If an `origin` remote exists, xit pushes the new tag
+asynchronously (`git push origin refs/tags/<tag>`); otherwise the tag stays
+local.
+
 Unfolding a file's inline diff does not break the surrounding section: later
 files keep their modified/added/deleted colors, and the `M` status letter keeps
 its diff color too. Very long single lines can exhaust Helix's highlighting
@@ -208,7 +214,8 @@ fast-forward merge creates a merge commit with that message and the branch
 stays visible in the graph. Press `R` on a local branch to open a rename input
 prefilled with its current name; the instruction to enter a new name appears in
 the window title. The full graph in `*git-graph*` can be refreshed with `r`,
-and closed with `q`. Rewording `HEAD` amends it; older commits are rebased only
+closed with `q`, and create a tag with `T`. Rewording `HEAD` amends it; older
+commits are rebased only
 when they are linear ancestors of the checked-out branch. Merge commits and
 commits from another branch are refused.
 

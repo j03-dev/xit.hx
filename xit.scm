@@ -503,6 +503,7 @@
     (cons "commit" git-commit)
     (cons "commit-amend" git-commit-amend)
     (cons "graph-reword" git-graph-reword)
+    (cons "graph-tag" git-graph-tag)
     (cons "graph-drop" git-graph-drop)
     (cons "stage-all" git-stage-all)
     (cons "unstage-all" git-unstage-all)

@@ -143,6 +143,7 @@
   (hash
     "r" ":xit-ui-action graph-refresh"
     "R" ":xit-ui-action graph-reword"
+    "T" ":xit-ui-action graph-tag"
     "D" ":xit-ui-action graph-drop"
     "q" ":xit-ui-action graph-close"))
 

@@ -447,6 +447,55 @@
         "git-remote-exec invokes ssh in non-interactive batch mode"))
     void))
 
+(define (xit-run-tag-tests root)
+  (let* ([remote (xit-new-bare-repo! root "tag origin.git")]
+         [repo (xit-new-repo! root "tag repo")]
+         [tracked (path-join repo "tag.txt")])
+    (xit-write-text! tracked "base\n")
+    (xit-commit-all! repo "tag base")
+    (let* ([base-hash (xit-head-hash repo)]
+           [created (begin
+                      (xit-write-text! tracked "head\n")
+                      (xit-commit-all! repo "tag head")
+                      (git-tag-create! repo base-hash "v1"))])
+      (xit-test-assert! (not (git-tag-push-args repo "v1"))
+        "tag push has no args before a remote exists")
+      (xit-test-assert! (hash-ref created 'success)
+        (string-append "create lightweight tag: "
+          (hash-ref created 'message)))
+      (let ([tagged (git-exec repo '("rev-parse" "v1^{commit}"))])
+        (xit-test-assert! (hash-ref tagged 'ok)
+          "created tag resolves")
+        (xit-test-equal! base-hash (trim (hash-ref tagged 'stdout))
+          "tag points at the selected commit"))
+      (xit-test-assert! (not (hash-ref (git-tag-create! repo base-hash "v1")
+                             'success))
+        "reject duplicate tag name")
+      (xit-test-assert! (not (hash-ref (git-tag-create! repo base-hash "   ")
+                             'success))
+        "reject empty tag name")
+      (xit-test-assert! (not (hash-ref (git-tag-create! repo base-hash "bad name")
+                             'success))
+        "reject invalid tag name")
+      (xit-test-assert! (not (hash-ref (git-tag-create! repo
+                                      "0000000000000000000000000000000000000000"
+                                      "v2")
+                             'success))
+        "reject tag on missing commit")
+      (xit-git-ok! repo (list "remote" "add" "origin" remote))
+      (xit-test-equal! '("push" "origin" "refs/tags/v1")
+        (git-tag-push-args repo "v1")
+        "build tag push arguments when origin exists")
+      (let ([push (git-remote-exec repo (git-tag-push-args repo "v1"))])
+        (xit-test-assert! (hash-ref push 'ok)
+          "push tag to local bare remote"))
+      (let ([ls (git-exec repo '("ls-remote" "--tags" "origin" "refs/tags/v1"))])
+        (xit-test-assert! (hash-ref ls 'ok)
+          "list pushed tag from origin")
+        (xit-test-contains! (hash-ref ls 'stdout) "refs/tags/v1"
+          "origin has the pushed tag")))
+    void))
+
 (define (xit-run-workflow-tests root)
   (xit-run-git-process-safety-tests root)
   (xit-run-status-diff-commit-tests root)
@@ -454,5 +503,6 @@
   (xit-run-conflict-tests root)
   (xit-run-remote-tests root)
   (xit-run-reword-tests root)
+  (xit-run-tag-tests root)
   (xit-run-merge-abort-tests root)
   void)

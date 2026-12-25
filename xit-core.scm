@@ -34,6 +34,8 @@
   git-push-args
   git-push!
   git-pull!
+  git-tag-create!
+  git-tag-push-args
   git-branch-list
   git-remote-branch-sources
   git-local-branch?
@@ -2233,6 +2235,59 @@
       (hash 'success #false 'message (if (string=? (trim (hash-ref res 'stderr)) "")
                                       (hash-ref res 'stdout)
                                       (hash-ref res 'stderr))))))
+
+(define (git-resolve-commit dir target)
+  (let ([resolved (git-exec dir
+                   (list "rev-parse" "--verify"
+                     (string-append target "^{commit}")))]
+        [bad-target? (or (string=? target "") (starts-with? target "-"))])
+    (if (and (not bad-target?) (hash-ref resolved 'ok))
+      (trim (hash-ref resolved 'stdout))
+      #false)))
+
+(define (git-tag-exists? dir tag)
+  (hash-ref (git-exec dir
+              (list "rev-parse" "--verify" (string-append "refs/tags/" tag)))
+    'ok))
+
+;; Create a lightweight tag pointing at a specific commit.
+(define (git-tag-create! dir commit-hash tag-name)
+  (let* ([tag (trim tag-name)]
+         [target (trim commit-hash)]
+         [valid-name? (and (not (string=? tag ""))
+                        (hash-ref (git-exec dir
+                                    (list "check-ref-format"
+                                      (string-append "refs/tags/" tag)))
+                          'ok))]
+         [full-hash (git-resolve-commit dir target)])
+    (cond
+      [(string=? tag "")
+        (hash 'success #false 'message "Tag name cannot be empty")]
+      [(not valid-name?)
+        (hash 'success #false 'message (string-append "Invalid tag name: " tag))]
+      [(or (string=? target "") (starts-with? target "-"))
+        (hash 'success #false 'message "No commit selected")]
+      [(not full-hash)
+        (hash 'success #false 'message (string-append "Commit not found: " target))]
+      [(git-tag-exists? dir tag)
+        (hash 'success #false 'message (string-append "Tag already exists: " tag))]
+      [else
+        (let ([res (git-exec dir (list "tag" "--" tag full-hash))])
+          (if (hash-ref res 'ok)
+            (hash 'success #true
+              'message (string-append "Created tag: " tag)
+              'hash full-hash)
+            (let ([err (trim (hash-ref res 'stderr))])
+              (hash 'success #false
+                'message (if (string=? err "") "Failed to create tag" err)))))])))
+
+;; Build arguments for pushing a tag to origin, or #false when origin is absent.
+(define (git-tag-push-args dir tag-name)
+  (let ([tag (trim tag-name)])
+    (if (and (not (string=? tag ""))
+         (hash-ref (git-exec dir '("remote" "get-url" "origin")) 'ok))
+      (list "push" "origin" (string-append "refs/tags/" tag))
+      #false)))
 
 ;; Resolve conflict using OURS version and stage
 (define (git-resolve-ours! dir path)
