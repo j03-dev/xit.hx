@@ -164,12 +164,10 @@
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (let ([commit (current-selected-commit)])
     (if commit
-      (let* ([hash (hash-ref commit 'full)]
-             [short (hash-ref commit 'hash)]
-             [subject (hash-ref commit 'subject)])
+      (let ([hash (hash-ref commit 'full)])
         (xit-modal-input!
-          " Create tag "
-          (string-append "Tag " short " " subject ": ")
+          " Tag name "
+          ""
           ""
           (lambda (name)
             (let ([tag (trim (or name ""))])
