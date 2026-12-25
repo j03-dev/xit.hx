@@ -104,7 +104,7 @@
     "tab" ":xit-ui-action fold-toggle"
     "o" ":xit-ui-action open"
     "O" ":xit-ui-action resolve-ours"
-    "T" ":xit-ui-action resolve-theirs"
+    "T" ":xit-ui-action resolve-theirs-or-tag"
     "M" ":xit-ui-action merge-continue"
     "X" ":xit-ui-action merge-abort"
     "c" ":xit-ui-action commit"

@@ -56,7 +56,7 @@
               ("fold-toggle" "git-fold-toggle")
               ("open" "git-open")
               ("resolve-ours" "git-resolve-ours")
-              ("resolve-theirs" "git-resolve-theirs")
+              ("resolve-theirs-or-tag" "git-resolve-theirs-or-tag")
               ("merge-continue" "git-merge-continue")
               ("merge-abort" "git-merge-abort")
               ("commit" "git-commit")

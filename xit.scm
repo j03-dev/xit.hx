@@ -488,6 +488,13 @@
       (xit-error "No commit under cursor")))
   void)
 
+(define (git-resolve-theirs-or-tag)
+  (if (and (git-buffer-alive?)
+           (equal? (xit-current-doc-id) (xit-state-ref 'doc-id))
+           (eq? (hash-ref (current-buffer-target) 'type) 'commit))
+    (git-graph-tag)
+    (git-resolve-theirs)))
+
 (define XIT-UI-ACTIONS
   (list
     (cons "stage" git-stage)
@@ -497,7 +504,7 @@
     (cons "fold-toggle" git-fold-toggle)
     (cons "open" git-open)
     (cons "resolve-ours" git-resolve-ours)
-    (cons "resolve-theirs" git-resolve-theirs)
+    (cons "resolve-theirs-or-tag" git-resolve-theirs-or-tag)
     (cons "merge-continue" git-merge-continue)
     (cons "merge-abort" git-merge-abort)
     (cons "commit" git-commit)

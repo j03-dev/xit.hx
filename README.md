@@ -63,7 +63,7 @@ handled literally, so no manual quoting is needed.
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
 | Reword selected commit title and body | `R` on a commit in `*git*` or `*git-graph*` |
-| Create a lightweight tag on selected commit | `T` in `*git-graph*` |
+| Create a lightweight tag on selected commit | `T` on a commit row in `*git*` or `*git-graph*` |
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
@@ -158,10 +158,11 @@ branch name uses the diff color. Tree-sitter gives hashes, authors, graph
 glyphs, commit messages and branch names separate highlight captures, so each
 uses a different color from the active Helix theme.
 
-Press `T` on a commit row in `*git-graph*` to enter a lightweight tag name for
-that commit. If an `origin` remote exists, xit pushes the new tag
-asynchronously (`git push origin refs/tags/<tag>`); otherwise the tag stays
-local.
+Press `T` on a commit row in the Commit Graph section of `*git*` or in
+`*git-graph*` to enter a lightweight tag name for that commit. If an `origin`
+remote exists, xit pushes the new tag asynchronously
+(`git push origin refs/tags/<tag>`); otherwise the tag stays local. On an
+unmerged file row, `T` still resolves the conflict using the incoming version.
 
 Unfolding a file's inline diff does not break the surrounding section: later
 files keep their modified/added/deleted colors, and the `M` status letter keeps
