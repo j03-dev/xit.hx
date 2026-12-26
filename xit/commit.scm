@@ -23,6 +23,7 @@
 (define *xit-commit-reword?* #false)
 (define *xit-commit-reword-hash* #false)
 (define *xit-commit-path* #false)
+(define *xit-commit-dir* #false)
 (define *xit-commit-finishing?* #false)
 (define *xit-save-hook-registered?* #false)
 
@@ -31,15 +32,14 @@
 
 ;; Path used for the Git-like commit editor. --path-format keeps this absolute
 ;; and works for worktrees too.
-(define (xit-commit-message-path)
-  (let* ([res (git-exec (xit-state-ref 'dir)
+(define (xit-commit-message-path dir)
+  (let* ([res (git-exec dir
                '("rev-parse" "--path-format=absolute" "--git-path"
                  "XIT_COMMIT_EDITMSG"))]
          [out (trim (hash-ref res 'stdout))])
     (if (and (hash-ref res 'ok) (> (string-length out) 0))
       out
-      (path-join (xit-state-ref 'dir)
-        (path-join ".git" "XIT_COMMIT_EDITMSG")))))
+      (path-join dir (path-join ".git" "XIT_COMMIT_EDITMSG")))))
 
 (define (xit-write-commit-file! path content)
   (xit-write-file-text! path content))
@@ -50,15 +50,18 @@
   (set! *xit-commit-reword?* #false)
   (set! *xit-commit-reword-hash* #false)
   (set! *xit-commit-path* #false)
+  (set! *xit-commit-dir* #false)
   void)
 
 ;; Open the commit buffer as a real file so Helix :w works like git commit.
-(define (open-commit-buffer! amend? [reword-hash #false] [reword-message #false])
+(define (open-commit-buffer! amend? [reword-hash #false] [reword-message #false]
+         [repo-dir #false])
   (set! *xit-commit-amend?* amend?)
   (set! *xit-commit-reword?* (and reword-hash #true))
   (set! *xit-commit-reword-hash* reword-hash)
-  (let* ([dir (xit-state-ref 'dir)]
-         [path (xit-commit-message-path)]
+  (set! *xit-commit-dir* (or repo-dir (xit-state-ref 'dir)))
+  (let* ([dir *xit-commit-dir*]
+         [path (xit-commit-message-path dir)]
          [prev-msg
            (cond
              [*xit-commit-reword?* reword-message]
@@ -116,7 +119,8 @@
               (set-scratch-buffer-name! XIT-COMMIT-BUFFER-NAME)
               (xit-install-buffer-keymap! XIT-COMMIT-BUFFER-NAME XIT-COMMIT-KEYMAPS)
               (helix.keymaps.#%add-reverse-mapping
-                (doc-id->usize doc-id) XIT-COMMIT-BUFFER-NAME)
+                (doc-id->usize doc-id)
+                XIT-COMMIT-BUFFER-NAME)
               (editor-document-reload doc-id)
               (helix.goto-line 1)
               (xit-set-buffer-language! "git-commit")))))))
@@ -160,8 +164,9 @@
       [else (loop (cdr remaining) (cons (car remaining) acc))])))
 
 (define (xit-commit-reword-finish! message)
-  (let ([res (git-commit-reword! (xit-state-ref 'dir)
-               *xit-commit-reword-hash* message)])
+  (let ([res (git-commit-reword! (or *xit-commit-dir* (xit-state-ref 'dir))
+              *xit-commit-reword-hash*
+              message)])
     (if (hash-ref res 'success)
       (begin
         (helix.buffer-close!)
@@ -200,8 +205,9 @@
               (xit-info "Commit aborted: empty commit message")
               (xit-reset-commit-state!)
               (xit-reload-all!))
-            (let ([res (git-commit! (xit-state-ref 'dir) final-msg
-                         *xit-commit-amend?*)])
+            (let ([res (git-commit! (or *xit-commit-dir* (xit-state-ref 'dir))
+                        final-msg
+                        *xit-commit-amend?*)])
               (if (hash-ref res 'success)
                 (begin
                   (helix.buffer-close!)
@@ -249,7 +255,7 @@
     (when commit-doc?
       (git-commit-finish))
     (when (and (not commit-doc?)
-            (xit-state-call 'doc-path-in-repo? doc-id))
+           (xit-state-call 'doc-path-in-repo? doc-id))
       (xit-state-call 'auto-refresh)))
   void)
 

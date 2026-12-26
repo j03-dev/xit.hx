@@ -42,6 +42,16 @@
             "named": true
           }
         ]
+      },
+      "tags": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "commit_tags",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -79,6 +89,38 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "commit_tag",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "tag_name",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "commit_tags",
+    "named": true,
+    "fields": {
+      "tag": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "commit_tag",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -533,6 +575,10 @@
   },
   {
     "type": "status_untracked",
+    "named": true
+  },
+  {
+    "type": "tag_name",
     "named": true
   }
 ]

@@ -470,8 +470,9 @@
 (define (git-graph-drop)
   (unless *xit-dir*
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
-  (let ([commit (current-selected-commit)])
-    (if commit
+  (let ([commit (current-selected-commit)]
+        [dir (or (current-selected-commit-dir) *xit-dir*)])
+    (if (and commit dir)
       (let ([hash (hash-ref commit 'full)]
             [short (hash-ref commit 'hash)]
             [subject (hash-ref commit 'subject)])
@@ -479,7 +480,7 @@
           (string-append "Drop " short " " subject "?")
           (lambda (confirmed?)
             (when confirmed?
-              (let ([res (git-commit-drop! *xit-dir* hash)])
+              (let ([res (git-commit-drop! dir hash)])
                 (if (hash-ref res 'success)
                   (begin
                     (xit-info (hash-ref res 'message))
@@ -487,6 +488,13 @@
                   (xit-error (hash-ref res 'message))))))))
       (xit-error "No commit under cursor")))
   void)
+
+(define (git-resolve-theirs-or-tag)
+  (if (and (git-buffer-alive?)
+       (equal? (xit-current-doc-id) (xit-state-ref 'doc-id))
+       (eq? (hash-ref (current-buffer-target) 'type) 'commit))
+    (git-graph-tag)
+    (git-resolve-theirs)))
 
 (define XIT-UI-ACTIONS
   (list
@@ -497,12 +505,13 @@
     (cons "fold-toggle" git-fold-toggle)
     (cons "open" git-open)
     (cons "resolve-ours" git-resolve-ours)
-    (cons "resolve-theirs" git-resolve-theirs)
+    (cons "resolve-theirs-or-tag" git-resolve-theirs-or-tag)
     (cons "merge-continue" git-merge-continue)
     (cons "merge-abort" git-merge-abort)
     (cons "commit" git-commit)
     (cons "commit-amend" git-commit-amend)
     (cons "graph-reword" git-graph-reword)
+    (cons "graph-tag" git-graph-tag)
     (cons "graph-drop" git-graph-drop)
     (cons "stage-all" git-stage-all)
     (cons "unstage-all" git-unstage-all)

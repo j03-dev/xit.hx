@@ -35,7 +35,8 @@
         ("xit/branches.scm" "xit/xit/diff.scm")
         ("xit/graph.scm" "xit/xit/state.scm")
         ("xit/graph.scm" "xit/xit/status.scm")
-        ("xit/graph.scm" "xit/xit/commit.scm")))
+        ("xit/graph.scm" "xit/xit/commit.scm")
+        ("xit/graph.scm" "xit/xit/branches.scm")))
     (for-each
       (lambda (module)
         (xit-test-contains! (xit-read-text module)
@@ -55,12 +56,13 @@
               ("fold-toggle" "git-fold-toggle")
               ("open" "git-open")
               ("resolve-ours" "git-resolve-ours")
-              ("resolve-theirs" "git-resolve-theirs")
+              ("resolve-theirs-or-tag" "git-resolve-theirs-or-tag")
               ("merge-continue" "git-merge-continue")
               ("merge-abort" "git-merge-abort")
               ("commit" "git-commit")
               ("commit-amend" "git-commit-amend")
               ("graph-reword" "git-graph-reword")
+              ("graph-tag" "git-graph-tag")
               ("stage-all" "git-stage-all")
               ("unstage-all" "git-unstage-all")
               ("push" "git-push")
@@ -120,6 +122,12 @@
       "branch keymap dispatches checkout action")
     (xit-test-contains! state ":xit-ui-action graph-reword"
       "graph keymap dispatches reword action")
+    (xit-test-contains! state "\"T\" \":xit-ui-action graph-tag\""
+      "graph keymap dispatches tag action")
+    (xit-test-contains! readme "lightweight tag"
+      "README documents tag creation")
+    (xit-test-contains! readme "refs/tags/<tag>"
+      "README documents tag pushing")
     (xit-test-contains! state ":xit-ui-action commit-abort"
       "commit keymap dispatches abort action")
     (xit-test-contains! commit "(register-hook 'document-saved"

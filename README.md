@@ -63,6 +63,7 @@ handled literally, so no manual quoting is needed.
 | Open branch manager | `B` or `:Git branches` |
 | Open full branch graph | `:Git graph` |
 | Reword selected commit title and body | `R` on a commit in `*git*` or `*git-graph*` |
+| Create a lightweight tag on selected commit | `T` on a commit row in `*git*` or `*git-graph*` |
 | Refresh status | `r` (the only refresh that notifies) |
 | Close xit buffer | `q` |
 | Show all keys | `?` |
@@ -129,8 +130,8 @@ on the right; press `v` again to return to one buffer.
 
 The `Head:` line shows the current branch, upstream, ahead/behind counts and
 whether it needs a push or pull. The `Commit Graph` section shows the full
-history of every local branch, with remote-only commits and remote decorations
-hidden. Press `R` on a commit row in this section or in `*git-graph*` to open
+history of every local branch and tag, with remote-only commits and remote
+decorations hidden. Press `R` on a commit row in this section or in `*git-graph*` to open
 its complete message in `*git-commit*`. Edit long title lines with normal
 Helix movement and add or change body lines as needed; `:w` saves and `q`
 cancels. Commit rows are `hash author graph subject`; hash and author are padded
@@ -152,10 +153,20 @@ drawn with two characters per cell, so a curved `╮` / `╯` is connected by a
 `─` bridge in the same graph prefix. Non-breaking spaces keep
 author/graph and graph/message visibly separated while the author stays inside
 its own highlight capture. The merge subject names the branch that was merged
-in, and the `← branch` decoration identifies the branch it landed on; the
-branch name uses the diff color. Tree-sitter gives hashes, authors, graph
-glyphs, commit messages and branch names separate highlight captures, so each
+in, local tag names appear directly before the commit message as
+`<tag> <message>` and are highlighted in a distinct color with bold text, and
+the `← branch` decoration identifies the branch it landed on. The branch
+decoration uses the diff color. Tree-sitter gives hashes, authors, graph glyphs,
+commit messages, tags and branch names separate highlight captures, so each
 uses a different color from the active Helix theme.
+
+Press `T` on a commit row in the Commit Graph section of `*git*` or in
+`*git-graph*` to enter a lightweight tag name for that commit. If an `origin`
+remote exists, xit pushes the new tag asynchronously
+(`git push origin refs/tags/<tag>:refs/tags/<tag>`); otherwise the tag stays
+local. If the push fails, the local tag remains; pressing `T` on the same commit
+with the same tag name retries the push. On an unmerged file row, `T` still
+resolves the conflict using the incoming version.
 
 Unfolding a file's inline diff does not break the surrounding section: later
 files keep their modified/added/deleted colors, and the `M` status letter keeps
@@ -180,21 +191,25 @@ which row is under the cursor. Check out the branch you want to sync before
 using either key. Successful push/pull refreshes the counts; fetching never
 pulls automatically.
 
-Press `c` to open a source prompt. Start typing to filter the suggestions
-automatically; use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move.
-Press `enter` on a matching local source to enter a name for a new branch from
-the checked-out branch. Press `enter` on a remote ref to switch to its local
-tracking branch, creating it if needed, without another prompt. If the typed
-query matches no source, `enter` creates and switches to a branch with that name
-from the checked-out branch. Press `esc` or `C-c` to cancel; `C-u` clears the
-filter. The source list uses cached remote refs, so no additional network
-request is needed and the workflow remains available offline.
+Press `c` to open a source prompt listing the checked-out branch, cached remote
+branches, and local tags. Start typing to filter the suggestions automatically;
+use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move. Press `enter` on a
+matching local branch to enter a name for a new branch from it. Press `enter` on
+a remote ref to switch to its local tracking branch, creating it if needed,
+without another prompt. Press `enter` on a tag to check it out directly on a
+detached HEAD. If the typed query matches no source, `enter` creates and
+switches to a branch with that name from the checked-out branch, even when
+remote branches or tags are present in the list. When there are no remote
+branches or tags to list, `c` opens the branch-name prompt directly instead of
+the picker. Press `esc` or `C-c` to cancel; `C-u` clears the filter. The source
+list uses cached remote refs and local tags, so no additional network request is
+needed and the workflow remains available offline.
 
 | Action | Key |
 |---|---|
 | Check out branch | `ret` |
 | Diff current branch against selected (`current...selected`) | `tab` |
-| Create from the checked-out branch or check out a remote branch | `c` |
+| Create from a branch, or check out a remote branch or tag | `c` |
 | Delete selected branch | `D` |
 | Rename selected local branch | `R` |
 | Merge selected branch into current branch | `M` |
@@ -208,7 +223,8 @@ fast-forward merge creates a merge commit with that message and the branch
 stays visible in the graph. Press `R` on a local branch to open a rename input
 prefilled with its current name; the instruction to enter a new name appears in
 the window title. The full graph in `*git-graph*` can be refreshed with `r`,
-and closed with `q`. Rewording `HEAD` amends it; older commits are rebased only
+closed with `q`, and create a tag with `T`. Rewording `HEAD` amends it; older
+commits are rebased only
 when they are linear ancestors of the checked-out branch. Merge commits and
 commits from another branch are refused.
 
