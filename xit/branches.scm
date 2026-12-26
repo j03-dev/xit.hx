@@ -17,6 +17,7 @@
   open-branch-buffer-for-dir
   current-branch-buffer-name
   xit-remote!
+  xit-remote-busy?
   git-branches-fetch
   git-branches
   git-branches-refresh
@@ -59,6 +60,9 @@
 (struct XitModalState ())
 (struct XitModalLayout (x y width height content hint))
 (define *xit-remote-busy?* #false)
+
+(define (xit-remote-busy?)
+  *xit-remote-busy?*)
 
 (xit-state-bind! 'branch-doc-id
   (lambda () *xit-branch-doc-id*)
@@ -128,38 +132,40 @@
 ;; buffer refresh) is marshalled back with `hx.with-context`.
 (define (xit-remote! op-name start-msg done-msg args [reload-after? #false]
          [fallback-on-failure? #false]
-         [notify? #true])
-  (unless (xit-state-ref 'dir)
+         [notify? #true]
+         [repo-dir #false])
+  (unless (or repo-dir (xit-state-ref 'dir))
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
-  (cond
-    [(not (xit-state-ref 'dir))
-      (when notify? (xit-error "Not in a git repository"))]
-    [*xit-remote-busy?*
-      (when notify? (xit-error (string-append op-name " is already running")))]
-    [else
-      (set! *xit-remote-busy?* #true)
-      (when notify? (xit-info start-msg))
-      (git-remote-async!
-        (xit-state-ref 'dir)
-        args
-        (lambda (res)
-          (hx.with-context
-            (lambda ()
-              (set! *xit-remote-busy?* #false)
-              (if (hash-ref res 'ok)
-                (begin
-                  (when notify? (xit-info done-msg))
-                  (xit-state-call 'auto-refresh)
-                  (when reload-after? (xit-reload-all!)))
-                (if fallback-on-failure?
+  (let ([dir (or repo-dir (xit-state-ref 'dir))])
+    (cond
+      [(not dir)
+        (when notify? (xit-error "Not in a git repository"))]
+      [*xit-remote-busy?*
+        (when notify? (xit-error (string-append op-name " is already running")))]
+      [else
+        (set! *xit-remote-busy?* #true)
+        (when notify? (xit-info start-msg))
+        (git-remote-async!
+          dir
+          args
+          (lambda (res)
+            (hx.with-context
+              (lambda ()
+                (set! *xit-remote-busy?* #false)
+                (if (hash-ref res 'ok)
                   (begin
-                    (when notify?
-                      (xit-info "Fetch unavailable; showing cached remote refs"))
-                    (xit-state-call 'auto-refresh))
-                  (let ([err (trim (hash-ref res 'stderr))]
-                        [out (trim (hash-ref res 'stdout))])
-                    (xit-error (if (string=? err "") out err)))))))))
-      void]))
+                    (when notify? (xit-info done-msg))
+                    (xit-state-call 'auto-refresh)
+                    (when reload-after? (xit-reload-all!)))
+                  (if fallback-on-failure?
+                    (begin
+                      (when notify?
+                        (xit-info "Fetch unavailable; showing cached remote refs"))
+                      (xit-state-call 'auto-refresh))
+                    (let ([err (trim (hash-ref res 'stderr))]
+                          [out (trim (hash-ref res 'stdout))])
+                      (xit-error (if (string=? err "") out err)))))))))
+        void])))
 
 ;; Fetch remote refs before rendering branch tracking information.
 (define (git-branches-fetch [notify? #true])

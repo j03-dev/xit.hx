@@ -23,6 +23,7 @@
   git-graph-close)
 
 (define *xit-graph-doc-id* #false)
+(define *xit-graph-dir* #false)
 
 (xit-state-bind! 'graph-doc-id
   (lambda () *xit-graph-doc-id*)
@@ -32,9 +33,9 @@
   (and *xit-graph-doc-id* (editor-doc-exists? *xit-graph-doc-id*)))
 
 (define (refresh-graph-buffer! [target-line #false])
-  (when (and (xit-state-ref 'dir) (graph-buffer-alive?))
-    (let* ([head-info (git-head-info (xit-state-ref 'dir))]
-           [commits (git-recent-commits (xit-state-ref 'dir))]
+  (when (and *xit-graph-dir* (graph-buffer-alive?))
+    (let* ([head-info (git-head-info *xit-graph-dir*)]
+           [commits (git-recent-commits *xit-graph-dir*)]
            [text-buf (format-graph-buffer head-info commits)]
            [lines (split-many text-buf "\n")]
            [cur-line (or target-line (get-current-line-number))]
@@ -51,6 +52,7 @@
     (if (not repo-root)
       (xit-error (string-append "Not a git repository: " canonical))
       (begin
+        (set! *xit-graph-dir* repo-root)
         (xit-state-set! 'dir repo-root)
         (if (graph-buffer-alive?)
           (begin
@@ -73,7 +75,7 @@
 
 ;; Find the commit under the cursor in *git-graph*.
 (define (current-graph-buffer-commit)
-  (if (and (xit-state-ref 'dir) (graph-buffer-alive?))
+  (if (and *xit-graph-dir* (graph-buffer-alive?))
     (let* ([rope (editor->text *xit-graph-doc-id*)]
            [lines (split-many (text.rope->string rope) "\n")]
            [line (xit-line-at lines (get-current-line-number))]
@@ -85,7 +87,7 @@
                    (substring line 0 i)]
                  [else (loop (+ i 1))]))])
       (if short-hash
-        (let loop ([commits (git-recent-commits (xit-state-ref 'dir))])
+        (let loop ([commits (git-recent-commits *xit-graph-dir*)])
           (cond
             [(null? commits) #false]
             [(string=? short-hash (hash-ref (car commits) 'hash)) (car commits)]
@@ -119,6 +121,19 @@
          (equal? current (xit-state-ref 'doc-id))
          (git-buffer-alive?))
         (current-status-buffer-commit)]
+      [else #false])))
+
+(define (current-selected-commit-dir)
+  (let ([current (xit-current-doc-id)])
+    (cond
+      [(and current
+         (equal? current *xit-graph-doc-id*)
+         (graph-buffer-alive?))
+        *xit-graph-dir*]
+      [(and current
+         (equal? current (xit-state-ref 'doc-id))
+         (git-buffer-alive?))
+        (xit-state-ref 'dir)]
       [else #false])))
 
 ;;@doc
@@ -162,8 +177,9 @@
 (define (git-graph-tag)
   (unless (xit-state-ref 'dir)
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
-  (let ([commit (current-selected-commit)])
-    (if commit
+  (let ([commit (current-selected-commit)]
+        [dir (or (current-selected-commit-dir) (xit-state-ref 'dir))])
+    (if (and commit dir)
       (let ([hash (hash-ref commit 'full)])
         (xit-modal-input!
           " Tag name "
@@ -172,19 +188,26 @@
           (lambda (name)
             (let ([tag (trim (or name ""))])
               (when (not (string=? tag ""))
-                (let ([res (git-tag-create! (xit-state-ref 'dir) hash tag)])
-                  (if (hash-ref res 'success)
-                    (let ([args (git-tag-push-args (xit-state-ref 'dir) tag)])
-                      (if args
-                        (begin
-                          (xit-info (hash-ref res 'message))
-                          (xit-remote! "Push tag"
-                            (string-append "Pushing tag " tag "...")
-                            (string-append "Pushed tag " tag)
-                            args))
-                        (xit-info (string-append (hash-ref res 'message)
-                                     " (no origin remote)"))))
-                    (xit-error (hash-ref res 'message)))))))))
+                (let ([args (git-tag-push-args dir tag)])
+                  (if (and args (xit-remote-busy?))
+                    (xit-error
+                      "Cannot push tag: another remote operation is already running")
+                    (let ([res (git-tag-create! dir hash tag)])
+                      (if (hash-ref res 'success)
+                        (if args
+                          (begin
+                            (xit-info (hash-ref res 'message))
+                            (xit-remote! "Push tag"
+                              (string-append "Pushing tag " tag "...")
+                              (string-append "Pushed tag " tag)
+                              args
+                              #false
+                              #false
+                              #true
+                              dir))
+                          (xit-info (string-append (hash-ref res 'message)
+                                       " (no origin remote)")))
+                        (xit-error (hash-ref res 'message))))))))))
       (xit-error "No commit under cursor")))
   void)
 
@@ -194,5 +217,6 @@
   (when (graph-buffer-alive?)
     (xit-focus-doc! *xit-graph-doc-id*)
     (helix.buffer-close!)
-    (set! *xit-graph-doc-id* #false))
+    (set! *xit-graph-doc-id* #false)
+    (set! *xit-graph-dir* #false))
   void)

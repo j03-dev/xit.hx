@@ -476,8 +476,9 @@
     (let* ([fs (string (integer->char 31))]
            [fmt (string-append "%H" fs "%h" fs "%an" fs "%P" fs "%s" fs "%d")]
            [args (append
-                  (list "log" "--branches" "--decorate"
-                    "--decorate-refs=refs/heads")
+                  (list "log" "--branches" "--tags" "--decorate"
+                    "--decorate-refs=refs/heads"
+                    "--decorate-refs=refs/tags")
                   (if count
                     (list (string-append "-n" (number->string count)))
                     '())
@@ -854,29 +855,51 @@
         (substring p 7 (string-length p))]
       [else p])))
 
-(define (branch-from-decoration decoration)
+;; Pull a tag name out of a `git log --decorate` entry.
+(define (tag-part-name part)
+  (let ([p (trim part)])
+    (if (starts-with? p "tag: ")
+      (let ([name (trim (substring p 5 (string-length p)))])
+        (if (string=? name "") #false name))
+      #false)))
+
+(define (decoration-parts decoration)
   (let* ([len (string-length decoration)]
          [inner (if (and (> len 1) (char=? (string-ref decoration 0) #\())
                  (substring decoration 1 (- len 1))
-                 decoration)]
-         [parts (split-many inner ",")])
-    (let loop ([remaining parts] [fallback ""])
-      (if (null? remaining)
-        fallback
-        (let* ([part (trim (car remaining))]
-               [name (ref-part-name part)])
-          (if (and name (starts-with? part "HEAD -> "))
-            name
-            (loop (cdr remaining)
-              (if (and name (string=? fallback "")) name fallback))))))))
+                 decoration)])
+    (split-many inner ",")))
+
+(define (branch-from-decoration decoration)
+  (let loop ([remaining (decoration-parts decoration)] [fallback ""])
+    (if (null? remaining)
+      fallback
+      (let* ([part (trim (car remaining))]
+             [name (ref-part-name part)])
+        (if (and name (starts-with? part "HEAD -> "))
+          name
+          (loop (cdr remaining)
+            (if (and name (string=? fallback "")) name fallback)))))))
+
+(define (tags-from-decoration decoration)
+  (let loop ([remaining (decoration-parts decoration)] [acc '()])
+    (if (null? remaining)
+      (reverse acc)
+      (let ([name (tag-part-name (car remaining))])
+        (loop (cdr remaining)
+          (if name (cons name acc) acc))))))
 
 (define (decoration-display decoration)
   (if (string=? decoration "")
     ""
-    (let ([name (branch-from-decoration decoration)])
-      (if (string=? name "")
+    (let* ([branch (branch-from-decoration decoration)]
+           [tags (tags-from-decoration decoration)]
+           [parts (append
+                    (if (string=? branch "") '() (list branch))
+                    (map (lambda (tag) (string-append "tag: " tag)) tags))])
+      (if (null? parts)
         (string-append " " decoration)
-        (string-append "  ← " name)))))
+        (string-append "  ← " (string-join parts ", "))))))
 
 ;; Render `hash author graph subject`. Hash and author are padded so the graph
 ;; starts in one column; the graph itself is not padded, so the message stays
@@ -2272,7 +2295,7 @@
       [(git-tag-exists? dir tag)
         (hash 'success #false 'message (string-append "Tag already exists: " tag))]
       [else
-        (let ([res (git-exec dir (list "tag" "--" tag full-hash))])
+        (let ([res (git-exec dir (list "tag" "--no-sign" "--" tag full-hash))])
           (if (hash-ref res 'ok)
             (hash 'success #true
               'message (string-append "Created tag: " tag)
@@ -2286,7 +2309,8 @@
   (let ([tag (trim tag-name)])
     (if (and (not (string=? tag ""))
          (hash-ref (git-exec dir '("remote" "get-url" "origin")) 'ok))
-      (list "push" "origin" (string-append "refs/tags/" tag))
+      (list "push" "origin"
+        (string-append "refs/tags/" tag ":refs/tags/" tag))
       #false)))
 
 ;; Resolve conflict using OURS version and stage

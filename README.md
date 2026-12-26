@@ -130,8 +130,8 @@ on the right; press `v` again to return to one buffer.
 
 The `Head:` line shows the current branch, upstream, ahead/behind counts and
 whether it needs a push or pull. The `Commit Graph` section shows the full
-history of every local branch, with remote-only commits and remote decorations
-hidden. Press `R` on a commit row in this section or in `*git-graph*` to open
+history of every local branch and tag, with remote-only commits and remote
+decorations hidden. Press `R` on a commit row in this section or in `*git-graph*` to open
 its complete message in `*git-commit*`. Edit long title lines with normal
 Helix movement and add or change body lines as needed; `:w` saves and `q`
 cancels. Commit rows are `hash author graph subject`; hash and author are padded
@@ -153,16 +153,18 @@ drawn with two characters per cell, so a curved `╮` / `╯` is connected by a
 `─` bridge in the same graph prefix. Non-breaking spaces keep
 author/graph and graph/message visibly separated while the author stays inside
 its own highlight capture. The merge subject names the branch that was merged
-in, and the `← branch` decoration identifies the branch it landed on; the
-branch name uses the diff color. Tree-sitter gives hashes, authors, graph
-glyphs, commit messages and branch names separate highlight captures, so each
-uses a different color from the active Helix theme.
+in, and the `← branch` decoration identifies the branch it landed on; local
+tags appear alongside it as `tag: <name>`. The decoration text uses the diff
+color. Tree-sitter gives hashes, authors, graph
+glyphs, commit messages and branch/tag names separate highlight captures, so
+each uses a different color from the active Helix theme.
 
 Press `T` on a commit row in the Commit Graph section of `*git*` or in
 `*git-graph*` to enter a lightweight tag name for that commit. If an `origin`
 remote exists, xit pushes the new tag asynchronously
-(`git push origin refs/tags/<tag>`); otherwise the tag stays local. On an
-unmerged file row, `T` still resolves the conflict using the incoming version.
+(`git push origin refs/tags/<tag>:refs/tags/<tag>`); otherwise the tag stays
+local. On an unmerged file row, `T` still resolves the conflict using the
+incoming version.
 
 Unfolding a file's inline diff does not break the surrounding section: later
 files keep their modified/added/deleted colors, and the `M` status letter keeps
