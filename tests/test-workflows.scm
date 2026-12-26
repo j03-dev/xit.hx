@@ -145,7 +145,8 @@
            [commits (git-recent-commits repo)]
            [graph-buffer (format-graph-buffer head commits)]
            [tagged-subject
-             (string-append "graph-tag "
+             (string-append "graph-tag"
+               (string (integer->char 160))
                (hash-ref (car commits) 'subject))])
       (xit-test-assert! (>= (length branches) 2)
         "list branches including current and merged topic")
@@ -159,6 +160,8 @@
         "graph includes branch commit subject")
       (xit-test-contains! graph-buffer tagged-subject
         "graph shows local tag before commit subject")
+      (xit-test-not-contains! graph-buffer (string (integer->char 2060))
+        "graph tag decoration uses no zero-width marker characters")
       (xit-test-contains! (car (commits-display-lines commits)) "o"
         "graph rows include commit nodes"))
     (xit-test-assert! (member "graph-tag" (git-tag-list repo))

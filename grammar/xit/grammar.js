@@ -117,11 +117,11 @@ module.exports = grammar({
     commit_hash: () => token(/[0-9a-f]{7,40}/),
     commit_author: () => token(/[^\u00A0\n\r]+\u00A0/),
     commit_tags: $ =>
-      repeat1(seq(field("tag", $.commit_tag), /[ ]/)),
+      repeat1(field("tag", $.commit_tag)),
     commit_tag: $ =>
-      seq(/\u2060/, field("name", $.tag_name)),
-    tag_name: () => token(/[^ \n\r]+/),
-    commit_subject: () => token(/[^\u2060\n\r←](?:[^\n\r←]*[^\n\r← ])?/),
+      field("name", $.tag_name),
+    tag_name: () => token(/[^ \u00A0\n\r]+\u00A0/),
+    commit_subject: () => token(/[^\u00A0\n\r←](?:[^\n\r←\u00A0]*[^\n\r← \u00A0])?/),
     commit_decoration: $ =>
       seq($.decoration_arrow, field("branch", $.decoration_branch)),
     decoration_arrow: () => token(/[ ]{2}←[ ]/),

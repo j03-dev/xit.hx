@@ -900,17 +900,29 @@
         ""
         (string-append "  ← " branch)))))
 
-(define tag-highlight-marker (string (integer->char #x2060)))
+(define tag-display-separator (string (integer->char 160)))
+
+(define (replace-char text from to)
+  (list->string
+    (map (lambda (ch) (if (char=? ch from) to ch))
+      (string->list text))))
+
+;; Keep user content from colliding with the non-breaking-space tag boundary.
+(define (tag-display-name tag)
+  (replace-char tag (integer->char 160) (integer->char #x2007)))
+
+(define (subject-display-text subject)
+  (replace-char subject (integer->char 160) #\space))
 
 (define (tag-display-prefix decoration)
   (let ([tags (tags-from-decoration decoration)])
     (if (null? tags)
       ""
-      (string-append
-        (string-join
-          (map (lambda (tag) (string-append tag-highlight-marker tag)) tags)
-          " ")
-        " "))))
+      (string-join
+        (map (lambda (tag)
+              (string-append (tag-display-name tag) tag-display-separator))
+          tags)
+        ""))))
 
 ;; Render `hash author graph subject`. Hash and author are padded so the graph
 ;; starts in one column; the graph itself is not padded, so the message stays
@@ -940,7 +952,7 @@
                         graph
                         nbsp
                         (tag-display-prefix decoration)
-                        (hash-ref commit 'subject)
+                        (subject-display-text (hash-ref commit 'subject))
                         (if (string=? decoration "")
                           ""
                           (decoration-display decoration)))])

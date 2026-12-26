@@ -563,52 +563,34 @@
     "commit_tags": {
       "type": "REPEAT1",
       "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "FIELD",
-            "name": "tag",
-            "content": {
-              "type": "SYMBOL",
-              "name": "commit_tag"
-            }
-          },
-          {
-            "type": "PATTERN",
-            "value": "[ ]"
-          }
-        ]
+        "type": "FIELD",
+        "name": "tag",
+        "content": {
+          "type": "SYMBOL",
+          "name": "commit_tag"
+        }
       }
     },
     "commit_tag": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "PATTERN",
-          "value": "\\u2060"
-        },
-        {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "tag_name"
-          }
-        }
-      ]
+      "type": "FIELD",
+      "name": "name",
+      "content": {
+        "type": "SYMBOL",
+        "name": "tag_name"
+      }
     },
     "tag_name": {
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "[^ \\n\\r]+"
+        "value": "[^ \\u00A0\\n\\r]+\\u00A0"
       }
     },
     "commit_subject": {
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "[^\\u2060\\n\\r←](?:[^\\n\\r←]*[^\\n\\r← ])?"
+        "value": "[^\\u00A0\\n\\r←](?:[^\\n\\r←\\u00A0]*[^\\n\\r← \\u00A0])?"
       }
     },
     "commit_decoration": {
