@@ -17,6 +17,7 @@
   open-branch-buffer-for-dir
   current-branch-buffer-name
   xit-remote!
+  xit-remote-busy?
   git-branches-fetch
   git-branches
   git-branches-refresh
@@ -59,6 +60,9 @@
 (struct XitModalState ())
 (struct XitModalLayout (x y width height content hint))
 (define *xit-remote-busy?* #false)
+
+(define (xit-remote-busy?)
+  *xit-remote-busy?*)
 
 (xit-state-bind! 'branch-doc-id
   (lambda () *xit-branch-doc-id*)
@@ -105,7 +109,8 @@
                   (xit-install-buffer-keymap! XIT-BRANCH-BUFFER-NAME
                     XIT-BRANCH-KEYMAPS)
                   (helix.keymaps.#%add-reverse-mapping
-                    (doc-id->usize doc-id) XIT-BRANCH-BUFFER-NAME)
+                    (doc-id->usize doc-id)
+                    XIT-BRANCH-BUFFER-NAME)
                   (refresh-branch-buffer! 7)
                   (xit-set-buffer-language! "xit" "git-commit"))))))))))
 
@@ -128,38 +133,45 @@
 ;; buffer refresh) is marshalled back with `hx.with-context`.
 (define (xit-remote! op-name start-msg done-msg args [reload-after? #false]
          [fallback-on-failure? #false]
-         [notify? #true])
-  (unless (xit-state-ref 'dir)
+         [notify? #true]
+         [repo-dir #false]
+         [failure-hint #false])
+  (unless (or repo-dir (xit-state-ref 'dir))
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
-  (cond
-    [(not (xit-state-ref 'dir))
-      (when notify? (xit-error "Not in a git repository"))]
-    [*xit-remote-busy?*
-      (when notify? (xit-error (string-append op-name " is already running")))]
-    [else
-      (set! *xit-remote-busy?* #true)
-      (when notify? (xit-info start-msg))
-      (git-remote-async!
-        (xit-state-ref 'dir)
-        args
-        (lambda (res)
-          (hx.with-context
-            (lambda ()
-              (set! *xit-remote-busy?* #false)
-              (if (hash-ref res 'ok)
-                (begin
-                  (when notify? (xit-info done-msg))
-                  (xit-state-call 'auto-refresh)
-                  (when reload-after? (xit-reload-all!)))
-                (if fallback-on-failure?
+  (let ([dir (or repo-dir (xit-state-ref 'dir))])
+    (cond
+      [(not dir)
+        (when notify? (xit-error "Not in a git repository"))]
+      [*xit-remote-busy?*
+        (when notify? (xit-error (string-append op-name " is already running")))]
+      [else
+        (set! *xit-remote-busy?* #true)
+        (when notify? (xit-info start-msg))
+        (git-remote-async!
+          dir
+          args
+          (lambda (res)
+            (hx.with-context
+              (lambda ()
+                (set! *xit-remote-busy?* #false)
+                (if (hash-ref res 'ok)
                   (begin
-                    (when notify?
-                      (xit-info "Fetch unavailable; showing cached remote refs"))
-                    (xit-state-call 'auto-refresh))
-                  (let ([err (trim (hash-ref res 'stderr))]
-                        [out (trim (hash-ref res 'stdout))])
-                    (xit-error (if (string=? err "") out err)))))))))
-      void]))
+                    (when notify? (xit-info done-msg))
+                    (xit-state-call 'auto-refresh)
+                    (when reload-after? (xit-reload-all!)))
+                  (if fallback-on-failure?
+                    (begin
+                      (when notify?
+                        (xit-info "Fetch unavailable; showing cached remote refs"))
+                      (xit-state-call 'auto-refresh))
+                    (let* ([err (trim (hash-ref res 'stderr))]
+                           [out (trim (hash-ref res 'stdout))]
+                           [detail (if (string=? err "") out err)])
+                      (xit-error
+                        (if failure-hint
+                          (string-append failure-hint ": " detail)
+                          detail)))))))))
+        void])))
 
 ;; Fetch remote refs before rendering branch tracking information.
 (define (git-branches-fetch [notify? #true])
@@ -189,14 +201,26 @@
     (git-branches-fetch)
     (xit-error "No active branch buffer")))
 
+;; Use a real Git revision for branch creation, including detached HEAD.
+(define (git-branches-local-start dir)
+  (let ([branch (hash-ref (git-head-info dir) 'branch)])
+    (if (string=? branch "HEAD (detached)") "HEAD" branch)))
+
+(define (git-branches-apply-checkout! res)
+  (if (hash-ref res 'success)
+    (begin
+      (xit-info (hash-ref res 'message))
+      (xit-state-call 'refresh-open-buffers)
+      (xit-reload-all!))
+    (xit-error (hash-ref res 'message))))
+
 (define (git-branches-checkout-name! name)
-  (let ([res (git-branch-checkout! (xit-state-ref 'dir) name)])
-    (if (hash-ref res 'success)
-      (begin
-        (xit-info (hash-ref res 'message))
-        (xit-state-call 'refresh-open-buffers)
-        (xit-reload-all!))
-      (xit-error (hash-ref res 'message)))))
+  (git-branches-apply-checkout!
+    (git-branch-checkout! (xit-state-ref 'dir) name)))
+
+(define (git-branches-checkout-tag! tag)
+  (git-branches-apply-checkout!
+    (git-tag-checkout! (xit-state-ref 'dir) tag)))
 
 ;;@doc
 ;; Check out the branch under the cursor
@@ -231,14 +255,23 @@
 ;; Branch source picker
 ;; =============================================================================
 
-(define (xit-branch-source label start track?)
-  (hash 'label label 'start start 'track? track?))
+(define (xit-branch-source kind label start)
+  (hash 'kind kind 'label label 'start start))
 
 (define (xit-branch-source-local local-start)
-  (xit-branch-source (string-append "local    " local-start) local-start #false))
+  (xit-branch-source 'local
+    (string-append "local    " local-start)
+    local-start))
 
 (define (xit-branch-source-remote remote-start)
-  (xit-branch-source (string-append "remote   " remote-start) remote-start #true))
+  (xit-branch-source 'remote
+    (string-append "remote   " remote-start)
+    remote-start))
+
+(define (xit-branch-source-tag tag)
+  (xit-branch-source 'tag
+    (string-append "tag      " tag)
+    tag))
 
 (define (xit-branch-picker-max-label-width sources)
   (let loop ([remaining sources] [best 0])
@@ -324,11 +357,12 @@
         (xit-branch-picker-dismiss!)
         (enqueue-thread-local-callback
           (lambda ()
-            (let ([start (hash-ref source 'start)]
-                  [track? (hash-ref source 'track?)])
-              (if track?
-                (git-branches-checkout-name! start)
-                (git-branches-create-from! start track?)))))))))
+            (let ([kind (hash-ref source 'kind)]
+                  [start (hash-ref source 'start)])
+              (cond
+                [(eq? kind 'remote) (git-branches-checkout-name! start)]
+                [(eq? kind 'tag) (git-branches-checkout-tag! start)]
+                [else (git-branches-create-from! start #false)]))))))))
 
 (define (xit-branch-picker-open! sources)
   (when *xit-branch-picker-open?*
@@ -372,7 +406,9 @@
            (cond
              [(> count visible)
                (string-append footer-base "  "
-                 (number->string (+ selected 1)) "/" (number->string count))]
+                 (number->string (+ selected 1))
+                 "/"
+                 (number->string count))]
              [else footer-base])]
          [available-width (max 6 (- (area-width rect) 4))]
          [width
@@ -390,9 +426,13 @@
          [query-width (max 0 (- width 2 (string-length input-prefix) 1))]
          [query-display
            (xit-branch-picker-truncate-left
-             *xit-branch-picker-query* query-width)])
+             *xit-branch-picker-query*
+             query-width)])
     (XitBranchPickerLayout x y width height visible selected start count
-      filtered footer input-prefix query-display)))
+      filtered
+      footer
+      input-prefix
+      query-display)))
 
 (define (xit-branch-picker-render state rect frame)
   (when (xit-branch-picker-render-ready? rect)
@@ -419,7 +459,8 @@
         (style-with-bold text))
       (buffer/clear-with frame (area (+ x 1) (+ y 1) (- width 2) 1) text)
       (frame-set-string! frame (+ x 1) (+ y 1)
-        (string-append input-prefix query-display " ") text)
+        (string-append input-prefix query-display " ")
+        text)
       (if (= count 0)
         (frame-set-string! frame (+ x 1) (+ y 2) "(no matches)" text)
         (let loop ([row 0])
@@ -433,11 +474,13 @@
                             (xit-branch-picker-truncate label (- width 4)))]
                      [row-style (if is-selected selected-style text)])
                 (buffer/clear-with frame
-                  (area (+ x 1) (+ y 2 row) (- width 2) 1) row-style)
+                  (area (+ x 1) (+ y 2 row) (- width 2) 1)
+                  row-style)
                 (frame-set-string! frame (+ x 1) (+ y 2 row) line row-style)))
             (loop (+ row 1)))))
       (frame-set-string! frame (+ x 1) (+ y visible 2)
-        (xit-branch-picker-truncate footer (- width 2)) text))))
+        (xit-branch-picker-truncate footer (- width 2))
+        text))))
 
 (define (xit-branch-picker-cursor state rect)
   (if (xit-branch-picker-render-ready? rect)
@@ -473,7 +516,7 @@
                 (enqueue-thread-local-callback
                   (lambda ()
                     (git-branches-create-named! name
-                      (hash-ref (git-head-info (xit-state-ref 'dir)) 'branch)
+                      (git-branches-local-start (xit-state-ref 'dir))
                       #false)))
                 event-result/close))))]
       [(or (key-event-down? event)
@@ -515,18 +558,21 @@
       [else event-result/consume])))
 
 ;;@doc
-;; Create from the checked-out branch or check out a cached remote branch
+;; Create from the checked-out branch, check out a remote branch, or check out a tag
 (define (git-branches-create)
   (unless (xit-state-ref 'dir)
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (when (xit-state-ref 'dir)
-    (let* ([local-start (hash-ref (git-head-info (xit-state-ref 'dir)) 'branch)]
-           [remote-starts (git-remote-branch-sources (xit-state-ref 'dir))])
-      (if (null? remote-starts)
+    (let* ([local-start (git-branches-local-start (xit-state-ref 'dir))]
+           [remote-starts (git-remote-branch-sources (xit-state-ref 'dir))]
+           [tags (git-tag-list (xit-state-ref 'dir))])
+      (if (and (null? remote-starts) (null? tags))
         (git-branches-create-from! local-start #false)
         (let ([sources
-                (cons (xit-branch-source-local local-start)
-                  (map xit-branch-source-remote remote-starts))])
+                (append
+                  (list (xit-branch-source-local local-start))
+                  (map xit-branch-source-remote remote-starts)
+                  (map xit-branch-source-tag tags))])
           (xit-branch-picker-open! sources)))))
   void)
 
@@ -568,7 +614,7 @@
             (lambda (new-name)
               (when (and new-name (not (string=? (trim new-name) "")))
                 (let ([res (git-branch-rename! (xit-state-ref 'dir) name
-                             (trim new-name))])
+                            (trim new-name))])
                   (if (hash-ref res 'success)
                     (begin
                       (xit-info (hash-ref res 'message))
@@ -648,7 +694,8 @@
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (if (xit-state-ref 'dir)
     (xit-remote! "Push" "Pushing..." "Push done"
-      (git-push-args (xit-state-ref 'dir)) #true)
+      (git-push-args (xit-state-ref 'dir))
+      #true)
     (xit-error "Not in a git repository")))
 
 ;;@doc
@@ -708,8 +755,8 @@
          [hint (if input? "enter ok  esc cancel  C-u clear" "")]
          [available-width (max 10 (- (area-width rect) 4))]
          [width (max 10
-                  (min available-width
-                    (max *xit-modal-width* (+ (string-length hint) 4))))]
+                 (min available-width
+                   (max *xit-modal-width* (+ (string-length hint) 4))))]
          [height 4]
          [x (+ (area-x rect)
              (max 0 (quotient (- (area-width rect) width) 2)))]
@@ -747,16 +794,18 @@
         (let* ([visible-content-width (min (string-length content) (- width 2))]
                [max-button-width (max 1 (quotient (- width 7) 2))]
                [button-width (min max-button-width
-                               (max 8 (quotient visible-content-width 4)))]
+                              (max 8 (quotient visible-content-width 4)))]
                [buttons-width (+ (* button-width 2) 3)]
                [button-x (+ x (quotient (- width buttons-width) 2))]
                [no-x (+ button-x button-width 3)]
                [yes-label "Yes[y]"]
                [no-label "No[n]"]
                [yes-style (if (= *xit-modal-confirm-index* 0)
-                            selected-style text)]
+                           selected-style
+                           text)]
                [no-style (if (= *xit-modal-confirm-index* 1)
-                           selected-style text)])
+                          selected-style
+                          text)])
           (buffer/clear-with frame (area button-x (+ y 2) button-width 1)
             yes-style)
           (frame-set-string! frame
@@ -772,7 +821,8 @@
             no-style)))
       (when (eq? *xit-modal-mode* 'input)
         (frame-set-string! frame (+ x 1) (+ y 2)
-          (xit-modal-truncate hint (- width 2)) text)))))
+          (xit-modal-truncate hint (- width 2))
+          text)))))
 
 (define (xit-modal-cursor state rect)
   (if (eq? *xit-modal-mode* 'input)
@@ -782,7 +832,7 @@
            [width (XitModalLayout-width layout)]
            [content (XitModalLayout-content layout)]
            [cursor-index (+ (string-length *xit-modal-label*)
-                           *xit-modal-cursor-index*)]
+                          *xit-modal-cursor-index*)]
            [visible (xit-modal-input-cursor-column content (- width 3)
                      cursor-index)])
       (position (+ y 1) (+ x 1 visible)))
@@ -811,7 +861,8 @@
             (xit-modal-finish! #false)
             event-result/close]
           [(or (key-event-left? event) (key-event-right? event)
-              (key-event-up? event) (key-event-down? event)
+              (key-event-up? event)
+              (key-event-down? event)
               (key-event-tab? event))
             (set! *xit-modal-confirm-index* (- 1 *xit-modal-confirm-index*))
             event-result/consume]
@@ -888,7 +939,8 @@
   (set! *xit-modal-scroll-offset* 0)
   (set! *xit-modal-width*
     (max 36 (+ (max (string-length (string-append label initial))
-               (string-length title)) 4)))
+                (string-length title))
+             4)))
   (set! *xit-modal-confirm-index* 1)
   (set! *xit-modal-callback* callback)
   (push-component!
@@ -896,7 +948,8 @@
       (XitModalState)
       xit-modal-render
       (hash "handle_event" xit-modal-handle-event
-        "cursor" xit-modal-cursor))))
+        "cursor"
+        xit-modal-cursor))))
 
 (define (xit-modal-input! title label initial callback)
   (xit-modal-open! 'input title label initial callback))

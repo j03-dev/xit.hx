@@ -34,6 +34,11 @@
   git-push-args
   git-push!
   git-pull!
+  git-tag-create!
+  git-tag-push-args
+  git-tag-list
+  git-tag-checkout!
+  git-tag-at-commit?
   git-branch-list
   git-remote-branch-sources
   git-local-branch?
@@ -474,8 +479,9 @@
     (let* ([fs (string (integer->char 31))]
            [fmt (string-append "%H" fs "%h" fs "%an" fs "%P" fs "%s" fs "%d")]
            [args (append
-                  (list "log" "--branches" "--decorate"
-                    "--decorate-refs=refs/heads")
+                  (list "log" "--branches" "--tags" "--decorate"
+                    "--decorate-refs=refs/heads"
+                    "--decorate-refs=refs/tags")
                   (if count
                     (list (string-append "-n" (number->string count)))
                     '())
@@ -852,29 +858,59 @@
         (substring p 7 (string-length p))]
       [else p])))
 
-(define (branch-from-decoration decoration)
+;; Pull a tag name out of a `git log --decorate` entry.
+(define (tag-part-name part)
+  (let ([p (trim part)])
+    (if (starts-with? p "tag: ")
+      (let ([name (trim (substring p 5 (string-length p)))])
+        (if (string=? name "") #false name))
+      #false)))
+
+(define (decoration-parts decoration)
   (let* ([len (string-length decoration)]
          [inner (if (and (> len 1) (char=? (string-ref decoration 0) #\())
                  (substring decoration 1 (- len 1))
-                 decoration)]
-         [parts (split-many inner ",")])
-    (let loop ([remaining parts] [fallback ""])
-      (if (null? remaining)
-        fallback
-        (let* ([part (trim (car remaining))]
-               [name (ref-part-name part)])
-          (if (and name (starts-with? part "HEAD -> "))
-            name
-            (loop (cdr remaining)
-              (if (and name (string=? fallback "")) name fallback))))))))
+                 decoration)])
+    (split-many inner ", ")))
+
+(define (branch-from-decoration decoration)
+  (let loop ([remaining (decoration-parts decoration)] [fallback ""])
+    (if (null? remaining)
+      fallback
+      (let* ([part (trim (car remaining))]
+             [name (ref-part-name part)])
+        (if (and name (starts-with? part "HEAD -> "))
+          name
+          (loop (cdr remaining)
+            (if (and name (string=? fallback "")) name fallback)))))))
+
+(define (tags-from-decoration decoration)
+  (let loop ([remaining (decoration-parts decoration)] [acc '()])
+    (if (null? remaining)
+      (reverse acc)
+      (let ([name (tag-part-name (car remaining))])
+        (loop (cdr remaining)
+          (if name (cons name acc) acc))))))
 
 (define (decoration-display decoration)
   (if (string=? decoration "")
     ""
-    (let ([name (branch-from-decoration decoration)])
-      (if (string=? name "")
-        (string-append " " decoration)
-        (string-append "  ← " name)))))
+    (let ([branch (branch-from-decoration decoration)])
+      (if (string=? branch "")
+        ""
+        (string-append "  ← " branch)))))
+
+(define tag-highlight-marker (string (integer->char #x2060)))
+
+(define (tag-display-prefix decoration)
+  (let ([tags (tags-from-decoration decoration)])
+    (if (null? tags)
+      ""
+      (string-append
+        (string-join
+          (map (lambda (tag) (string-append tag-highlight-marker tag)) tags)
+          " ")
+        " "))))
 
 ;; Render `hash author graph subject`. Hash and author are padded so the graph
 ;; starts in one column; the graph itself is not padded, so the message stays
@@ -903,6 +939,7 @@
                         nbsp
                         graph
                         nbsp
+                        (tag-display-prefix decoration)
                         (hash-ref commit 'subject)
                         (if (string=? decoration "")
                           ""
@@ -985,6 +1022,16 @@
                          (trim (list-ref parts 4)))])
                 (loop (cdr lines) (cons branch acc))))))))))
 
+;; Local tags available as checkout targets in the branch source picker.
+(define (git-tag-list dir)
+  (let ([res (git-exec dir
+              '("for-each-ref" "--sort=refname" "--format=%(refname:lstrip=2)"
+                "refs/tags"))])
+    (if (not (hash-ref res 'ok))
+      '()
+      (filter (lambda (name) (> (string-length name) 0))
+        (split-many (hash-ref res 'stdout) "\n")))))
+
 (define (git-remote-branch-sources dir)
   (let* ([fs (string (integer->char 31))]
          [fmt (string-append "%(refname:short)" fs "%(symref)")]
@@ -1062,6 +1109,34 @@
                 [else "Tracking remote branch: "])
               target-name))
           (hash 'success #false 'message (hash-ref res 'stderr)))))))
+
+;; Check out a tag directly on a detached HEAD.
+(define (git-tag-checkout! dir tag-name)
+  (let* ([tag (trim tag-name)]
+         [valid-name? (and (not (string=? tag ""))
+                       (hash-ref (git-exec dir
+                                  (list "check-ref-format"
+                                    (string-append "refs/tags/" tag)))
+                         'ok))])
+    (cond
+      [(string=? tag "")
+        (hash 'success #false 'message "Tag name cannot be empty")]
+      [(not valid-name?)
+        (hash 'success #false 'message (string-append "Invalid tag name: " tag))]
+      [(not (git-tag-exists? dir tag))
+        (hash 'success #false 'message (string-append "Tag not found: " tag))]
+      [else
+        (let ([res (git-exec dir
+                    (list "switch" "--detach"
+                      (string-append "refs/tags/" tag)))])
+          (if (hash-ref res 'ok)
+            (hash 'success #true
+              'message
+              (string-append "Checked out tag: " tag))
+            (let ([err (trim (hash-ref res 'stderr))])
+              (hash 'success #false
+                'message
+                (if (string=? err "") "Failed to check out tag" err)))))])))
 
 (define (git-branch-delete! dir name)
   (let ([branch (hash-ref (git-head-info dir) 'branch)])
@@ -2233,6 +2308,74 @@
       (hash 'success #false 'message (if (string=? (trim (hash-ref res 'stderr)) "")
                                       (hash-ref res 'stdout)
                                       (hash-ref res 'stderr))))))
+
+(define (git-resolve-commit dir target)
+  (let ([resolved (git-exec dir
+                   (list "rev-parse" "--verify"
+                     (string-append target "^{commit}")))]
+        [bad-target? (or (string=? target "") (starts-with? target "-"))])
+    (if (and (not bad-target?) (hash-ref resolved 'ok))
+      (trim (hash-ref resolved 'stdout))
+      #false)))
+
+(define (git-tag-exists? dir tag)
+  (hash-ref (git-exec dir
+             (list "show-ref" "--verify" "--quiet"
+               (string-append "refs/tags/" tag)))
+    'ok))
+
+;; Check whether an existing local tag points at the selected commit.
+(define (git-tag-at-commit? dir tag-name commit-hash)
+  (let ([tag (trim tag-name)]
+        [target (trim commit-hash)])
+    (and (not (string=? tag ""))
+      (git-tag-exists? dir tag)
+      (let ([tag-hash (git-resolve-commit dir (string-append "refs/tags/" tag))]
+            [commit (git-resolve-commit dir target)])
+        (and tag-hash commit (string=? tag-hash commit))))))
+
+;; Create a lightweight tag pointing at a specific commit.
+(define (git-tag-create! dir commit-hash tag-name)
+  (let* ([tag (trim tag-name)]
+         [target (trim commit-hash)]
+         [valid-name? (and (not (string=? tag ""))
+                       (hash-ref (git-exec dir
+                                  (list "check-ref-format"
+                                    (string-append "refs/tags/" tag)))
+                         'ok))]
+         [full-hash (git-resolve-commit dir target)])
+    (cond
+      [(string=? tag "")
+        (hash 'success #false 'message "Tag name cannot be empty")]
+      [(not valid-name?)
+        (hash 'success #false 'message (string-append "Invalid tag name: " tag))]
+      [(or (string=? target "") (starts-with? target "-"))
+        (hash 'success #false 'message "No commit selected")]
+      [(not full-hash)
+        (hash 'success #false 'message (string-append "Commit not found: " target))]
+      [(git-tag-exists? dir tag)
+        (hash 'success #false 'message (string-append "Tag already exists: " tag))]
+      [else
+        (let ([res (git-exec dir (list "tag" "--no-sign" "--" tag full-hash))])
+          (if (hash-ref res 'ok)
+            (hash 'success #true
+              'message
+              (string-append "Created tag: " tag)
+              'hash
+              full-hash)
+            (let ([err (trim (hash-ref res 'stderr))])
+              (hash 'success #false
+                'message
+                (if (string=? err "") "Failed to create tag" err)))))])))
+
+;; Build arguments for pushing a tag to origin, or #false when origin is absent.
+(define (git-tag-push-args dir tag-name)
+  (let ([tag (trim tag-name)])
+    (if (and (not (string=? tag ""))
+         (hash-ref (git-exec dir '("remote" "get-url" "origin")) 'ok))
+      (list "push" "origin"
+        (string-append "refs/tags/" tag ":refs/tags/" tag))
+      #false)))
 
 ;; Resolve conflict using OURS version and stage
 (define (git-resolve-ours! dir path)
