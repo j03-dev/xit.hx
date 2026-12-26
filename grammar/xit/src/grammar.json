@@ -601,14 +601,14 @@
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "[^ \\u2060\\n\\r]+"
+        "value": "[^ \\n\\r]+"
       }
     },
     "commit_subject": {
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "[^\\n\\r←\\u2060]*[^\\n\\r← \\u2060]"
+        "value": "[^\\u2060\\n\\r←](?:[^\\n\\r←]*[^\\n\\r← ])?"
       }
     },
     "commit_decoration": {

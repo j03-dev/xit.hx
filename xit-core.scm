@@ -38,6 +38,7 @@
   git-tag-push-args
   git-tag-list
   git-tag-checkout!
+  git-tag-at-commit?
   git-branch-list
   git-remote-branch-sources
   git-local-branch?
@@ -870,7 +871,7 @@
          [inner (if (and (> len 1) (char=? (string-ref decoration 0) #\())
                  (substring decoration 1 (- len 1))
                  decoration)])
-    (split-many inner ",")))
+    (split-many inner ", ")))
 
 (define (branch-from-decoration decoration)
   (let loop ([remaining (decoration-parts decoration)] [fallback ""])
@@ -1024,7 +1025,7 @@
 ;; Local tags available as checkout targets in the branch source picker.
 (define (git-tag-list dir)
   (let ([res (git-exec dir
-              '("for-each-ref" "--sort=refname" "--format=%(refname:short)"
+              '("for-each-ref" "--sort=refname" "--format=%(refname:lstrip=2)"
                 "refs/tags"))])
     (if (not (hash-ref res 'ok))
       '()
@@ -2319,8 +2320,19 @@
 
 (define (git-tag-exists? dir tag)
   (hash-ref (git-exec dir
-             (list "rev-parse" "--verify" (string-append "refs/tags/" tag)))
+             (list "show-ref" "--verify" "--quiet"
+               (string-append "refs/tags/" tag)))
     'ok))
+
+;; Check whether an existing local tag points at the selected commit.
+(define (git-tag-at-commit? dir tag-name commit-hash)
+  (let ([tag (trim tag-name)]
+        [target (trim commit-hash)])
+    (and (not (string=? tag ""))
+      (git-tag-exists? dir tag)
+      (let ([tag-hash (git-resolve-commit dir (string-append "refs/tags/" tag))]
+            [commit (git-resolve-commit dir target)])
+        (and tag-hash commit (string=? tag-hash commit))))))
 
 ;; Create a lightweight tag pointing at a specific commit.
 (define (git-tag-create! dir commit-hash tag-name)

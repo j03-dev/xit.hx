@@ -120,8 +120,8 @@ module.exports = grammar({
       repeat1(seq(field("tag", $.commit_tag), /[ ]/)),
     commit_tag: $ =>
       seq(/\u2060/, field("name", $.tag_name)),
-    tag_name: () => token(/[^ \u2060\n\r]+/),
-    commit_subject: () => token(/[^\n\r←\u2060]*[^\n\r← \u2060]/),
+    tag_name: () => token(/[^ \n\r]+/),
+    commit_subject: () => token(/[^\u2060\n\r←](?:[^\n\r←]*[^\n\r← ])?/),
     commit_decoration: $ =>
       seq($.decoration_arrow, field("branch", $.decoration_branch)),
     decoration_arrow: () => token(/[ ]{2}←[ ]/),

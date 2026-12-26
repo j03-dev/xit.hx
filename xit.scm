@@ -470,8 +470,9 @@
 (define (git-graph-drop)
   (unless *xit-dir*
     (set! *xit-dir* (git-repo-root (get-helix-cwd))))
-  (let ([commit (current-selected-commit)])
-    (if commit
+  (let ([commit (current-selected-commit)]
+        [dir (or (current-selected-commit-dir) *xit-dir*)])
+    (if (and commit dir)
       (let ([hash (hash-ref commit 'full)]
             [short (hash-ref commit 'hash)]
             [subject (hash-ref commit 'subject)])
@@ -479,7 +480,7 @@
           (string-append "Drop " short " " subject "?")
           (lambda (confirmed?)
             (when confirmed?
-              (let ([res (git-commit-drop! *xit-dir* hash)])
+              (let ([res (git-commit-drop! dir hash)])
                 (if (hash-ref res 'success)
                   (begin
                     (xit-info (hash-ref res 'message))
@@ -490,8 +491,8 @@
 
 (define (git-resolve-theirs-or-tag)
   (if (and (git-buffer-alive?)
-           (equal? (xit-current-doc-id) (xit-state-ref 'doc-id))
-           (eq? (hash-ref (current-buffer-target) 'type) 'commit))
+       (equal? (xit-current-doc-id) (xit-state-ref 'doc-id))
+       (eq? (hash-ref (current-buffer-target) 'type) 'commit))
     (git-graph-tag)
     (git-resolve-theirs)))
 

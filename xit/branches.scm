@@ -134,7 +134,8 @@
 (define (xit-remote! op-name start-msg done-msg args [reload-after? #false]
          [fallback-on-failure? #false]
          [notify? #true]
-         [repo-dir #false])
+         [repo-dir #false]
+         [failure-hint #false])
   (unless (or repo-dir (xit-state-ref 'dir))
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (let ([dir (or repo-dir (xit-state-ref 'dir))])
@@ -163,9 +164,13 @@
                       (when notify?
                         (xit-info "Fetch unavailable; showing cached remote refs"))
                       (xit-state-call 'auto-refresh))
-                    (let ([err (trim (hash-ref res 'stderr))]
-                          [out (trim (hash-ref res 'stdout))])
-                      (xit-error (if (string=? err "") out err)))))))))
+                    (let* ([err (trim (hash-ref res 'stderr))]
+                           [out (trim (hash-ref res 'stdout))]
+                           [detail (if (string=? err "") out err)])
+                      (xit-error
+                        (if failure-hint
+                          (string-append failure-hint ": " detail)
+                          detail)))))))))
         void])))
 
 ;; Fetch remote refs before rendering branch tracking information.
@@ -195,6 +200,11 @@
   (if (branch-buffer-alive?)
     (git-branches-fetch)
     (xit-error "No active branch buffer")))
+
+;; Use a real Git revision for branch creation, including detached HEAD.
+(define (git-branches-local-start dir)
+  (let ([branch (hash-ref (git-head-info dir) 'branch)])
+    (if (string=? branch "HEAD (detached)") "HEAD" branch)))
 
 (define (git-branches-apply-checkout! res)
   (if (hash-ref res 'success)
@@ -506,7 +516,7 @@
                 (enqueue-thread-local-callback
                   (lambda ()
                     (git-branches-create-named! name
-                      (hash-ref (git-head-info (xit-state-ref 'dir)) 'branch)
+                      (git-branches-local-start (xit-state-ref 'dir))
                       #false)))
                 event-result/close))))]
       [(or (key-event-down? event)
@@ -553,7 +563,7 @@
   (unless (xit-state-ref 'dir)
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (when (xit-state-ref 'dir)
-    (let* ([local-start (hash-ref (git-head-info (xit-state-ref 'dir)) 'branch)]
+    (let* ([local-start (git-branches-local-start (xit-state-ref 'dir))]
            [remote-starts (git-remote-branch-sources (xit-state-ref 'dir))]
            [tags (git-tag-list (xit-state-ref 'dir))])
       (if (and (null? remote-starts) (null? tags))

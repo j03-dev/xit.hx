@@ -164,8 +164,9 @@ Press `T` on a commit row in the Commit Graph section of `*git*` or in
 `*git-graph*` to enter a lightweight tag name for that commit. If an `origin`
 remote exists, xit pushes the new tag asynchronously
 (`git push origin refs/tags/<tag>:refs/tags/<tag>`); otherwise the tag stays
-local. On an unmerged file row, `T` still resolves the conflict using the
-incoming version.
+local. If the push fails, the local tag remains; pressing `T` on the same commit
+with the same tag name retries the push. On an unmerged file row, `T` still
+resolves the conflict using the incoming version.
 
 Unfolding a file's inline diff does not break the surrounding section: later
 files keep their modified/added/deleted colors, and the `M` status letter keeps
@@ -196,11 +197,13 @@ use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move. Press `enter` on 
 matching local branch to enter a name for a new branch from it. Press `enter` on
 a remote ref to switch to its local tracking branch, creating it if needed,
 without another prompt. Press `enter` on a tag to check it out directly on a
-detached HEAD. If the typed query matches no source (and there are no remote or
-tag sources to list), `enter` creates and switches to a branch with that name
-from the checked-out branch. Press `esc` or `C-c` to cancel; `C-u` clears the
-filter. The source list uses cached remote refs and local tags, so no additional
-network request is needed and the workflow remains available offline.
+detached HEAD. If the typed query matches no source, `enter` creates and
+switches to a branch with that name from the checked-out branch, even when
+remote branches or tags are present in the list. When there are no remote
+branches or tags to list, `c` opens the branch-name prompt directly instead of
+the picker. Press `esc` or `C-c` to cancel; `C-u` clears the filter. The source
+list uses cached remote refs and local tags, so no additional network request is
+needed and the workflow remains available offline.
 
 | Action | Key |
 |---|---|

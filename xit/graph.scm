@@ -16,6 +16,7 @@
   refresh-graph-buffer!
   open-graph-buffer-for-dir
   current-selected-commit
+  current-selected-commit-dir
   git-branch-graph
   git-graph-refresh
   git-graph-reword
@@ -161,13 +162,14 @@
 (define (git-graph-reword)
   (unless (xit-state-ref 'dir)
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
-  (let ([commit (current-selected-commit)])
-    (if commit
+  (let ([commit (current-selected-commit)]
+        [dir (or (current-selected-commit-dir) (xit-state-ref 'dir))])
+    (if (and commit dir)
       (let* ([hash (hash-ref commit 'full)]
-             [res (git-exec (xit-state-ref 'dir)
+             [res (git-exec dir
                    (list "show" "-s" "--format=%B" hash))])
         (if (hash-ref res 'ok)
-          (open-commit-buffer! #false hash (hash-ref res 'stdout))
+          (open-commit-buffer! #false hash (hash-ref res 'stdout) dir)
           (xit-error (hash-ref res 'stderr))))
       (xit-error "No commit under cursor")))
   void)
@@ -189,26 +191,47 @@
           (lambda (name)
             (let ([tag (trim (or name ""))])
               (when (not (string=? tag ""))
-                (let ([args (git-tag-push-args dir tag)])
-                  (if (and args (xit-remote-busy?))
-                    (xit-error
-                      "Cannot push tag: another remote operation is already running")
-                    (let ([res (git-tag-create! dir hash tag)])
-                      (if (hash-ref res 'success)
-                        (if args
-                          (begin
-                            (xit-info (hash-ref res 'message))
-                            (xit-remote! "Push tag"
-                              (string-append "Pushing tag " tag "...")
-                              (string-append "Pushed tag " tag)
-                              args
-                              #false
-                              #false
-                              #true
-                              dir))
-                          (xit-info (string-append (hash-ref res 'message)
-                                     " (no origin remote)")))
-                        (xit-error (hash-ref res 'message)))))))))))
+                (let* ([args (git-tag-push-args dir tag)]
+                       [retry?
+                         (and args (git-tag-at-commit? dir tag hash))])
+                  (cond
+                    [(and args (xit-remote-busy?))
+                      (xit-error
+                        "Cannot push tag: another remote operation is already running")]
+                    [retry?
+                      (xit-info (string-append "Retrying push of local tag: " tag))
+                      (xit-remote! "Push tag"
+                        (string-append "Pushing tag " tag "...")
+                        (string-append "Pushed tag " tag)
+                        args
+                        #false
+                        #false
+                        #true
+                        dir
+                        (string-append "Tag " tag
+                          " exists locally but could not be pushed; press T on the same commit to retry"))]
+                    [else
+                      (let ([res (git-tag-create! dir hash tag)])
+                        (if (hash-ref res 'success)
+                          (if args
+                            (begin
+                              (xit-info (hash-ref res 'message))
+                              (xit-state-call 'refresh-open-buffers)
+                              (xit-remote! "Push tag"
+                                (string-append "Pushing tag " tag "...")
+                                (string-append "Pushed tag " tag)
+                                args
+                                #false
+                                #false
+                                #true
+                                dir
+                                (string-append "Tag " tag
+                                  " was created locally but could not be pushed; press T on the same commit to retry")))
+                            (begin
+                              (xit-info (string-append (hash-ref res 'message)
+                                         " (no origin remote)"))
+                              (xit-state-call 'refresh-open-buffers)))
+                          (xit-error (hash-ref res 'message))))])))))))
       (xit-error "No commit under cursor")))
   void)
 
