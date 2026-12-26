@@ -36,6 +36,8 @@
   git-pull!
   git-tag-create!
   git-tag-push-args
+  git-tag-list
+  git-tag-checkout!
   git-branch-list
   git-remote-branch-sources
   git-local-branch?
@@ -892,14 +894,22 @@
 (define (decoration-display decoration)
   (if (string=? decoration "")
     ""
-    (let* ([branch (branch-from-decoration decoration)]
-           [tags (tags-from-decoration decoration)]
-           [parts (append
-                    (if (string=? branch "") '() (list branch))
-                    (map (lambda (tag) (string-append "tag: " tag)) tags))])
-      (if (null? parts)
-        (string-append " " decoration)
-        (string-append "  ← " (string-join parts ", "))))))
+    (let ([branch (branch-from-decoration decoration)])
+      (if (string=? branch "")
+        ""
+        (string-append "  ← " branch)))))
+
+(define tag-highlight-marker (string (integer->char #x2060)))
+
+(define (tag-display-prefix decoration)
+  (let ([tags (tags-from-decoration decoration)])
+    (if (null? tags)
+      ""
+      (string-append
+        (string-join
+          (map (lambda (tag) (string-append tag-highlight-marker tag)) tags)
+          " ")
+        " "))))
 
 ;; Render `hash author graph subject`. Hash and author are padded so the graph
 ;; starts in one column; the graph itself is not padded, so the message stays
@@ -928,6 +938,7 @@
                         nbsp
                         graph
                         nbsp
+                        (tag-display-prefix decoration)
                         (hash-ref commit 'subject)
                         (if (string=? decoration "")
                           ""
@@ -1010,6 +1021,16 @@
                          (trim (list-ref parts 4)))])
                 (loop (cdr lines) (cons branch acc))))))))))
 
+;; Local tags available as checkout targets in the branch source picker.
+(define (git-tag-list dir)
+  (let ([res (git-exec dir
+              '("for-each-ref" "--sort=refname" "--format=%(refname:short)"
+                "refs/tags"))])
+    (if (not (hash-ref res 'ok))
+      '()
+      (filter (lambda (name) (> (string-length name) 0))
+        (split-many (hash-ref res 'stdout) "\n")))))
+
 (define (git-remote-branch-sources dir)
   (let* ([fs (string (integer->char 31))]
          [fmt (string-append "%(refname:short)" fs "%(symref)")]
@@ -1087,6 +1108,34 @@
                 [else "Tracking remote branch: "])
               target-name))
           (hash 'success #false 'message (hash-ref res 'stderr)))))))
+
+;; Check out a tag directly on a detached HEAD.
+(define (git-tag-checkout! dir tag-name)
+  (let* ([tag (trim tag-name)]
+         [valid-name? (and (not (string=? tag ""))
+                       (hash-ref (git-exec dir
+                                  (list "check-ref-format"
+                                    (string-append "refs/tags/" tag)))
+                         'ok))])
+    (cond
+      [(string=? tag "")
+        (hash 'success #false 'message "Tag name cannot be empty")]
+      [(not valid-name?)
+        (hash 'success #false 'message (string-append "Invalid tag name: " tag))]
+      [(not (git-tag-exists? dir tag))
+        (hash 'success #false 'message (string-append "Tag not found: " tag))]
+      [else
+        (let ([res (git-exec dir
+                    (list "switch" "--detach"
+                      (string-append "refs/tags/" tag)))])
+          (if (hash-ref res 'ok)
+            (hash 'success #true
+              'message
+              (string-append "Checked out tag: " tag))
+            (let ([err (trim (hash-ref res 'stderr))])
+              (hash 'success #false
+                'message
+                (if (string=? err "") "Failed to check out tag" err)))))])))
 
 (define (git-branch-delete! dir name)
   (let ([branch (hash-ref (git-head-info dir) 'branch)])
@@ -2270,7 +2319,7 @@
 
 (define (git-tag-exists? dir tag)
   (hash-ref (git-exec dir
-              (list "rev-parse" "--verify" (string-append "refs/tags/" tag)))
+             (list "rev-parse" "--verify" (string-append "refs/tags/" tag)))
     'ok))
 
 ;; Create a lightweight tag pointing at a specific commit.
@@ -2278,10 +2327,10 @@
   (let* ([tag (trim tag-name)]
          [target (trim commit-hash)]
          [valid-name? (and (not (string=? tag ""))
-                        (hash-ref (git-exec dir
-                                    (list "check-ref-format"
-                                      (string-append "refs/tags/" tag)))
-                          'ok))]
+                       (hash-ref (git-exec dir
+                                  (list "check-ref-format"
+                                    (string-append "refs/tags/" tag)))
+                         'ok))]
          [full-hash (git-resolve-commit dir target)])
     (cond
       [(string=? tag "")
@@ -2298,11 +2347,14 @@
         (let ([res (git-exec dir (list "tag" "--no-sign" "--" tag full-hash))])
           (if (hash-ref res 'ok)
             (hash 'success #true
-              'message (string-append "Created tag: " tag)
-              'hash full-hash)
+              'message
+              (string-append "Created tag: " tag)
+              'hash
+              full-hash)
             (let ([err (trim (hash-ref res 'stderr))])
               (hash 'success #false
-                'message (if (string=? err "") "Failed to create tag" err)))))])))
+                'message
+                (if (string=? err "") "Failed to create tag" err)))))])))
 
 ;; Build arguments for pushing a tag to origin, or #false when origin is absent.
 (define (git-tag-push-args dir tag-name)

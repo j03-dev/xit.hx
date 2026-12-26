@@ -143,7 +143,10 @@
            [head (git-head-info repo)]
            [branch-buffer (format-branch-buffer repo head branches #false)]
            [commits (git-recent-commits repo)]
-           [graph-buffer (format-graph-buffer head commits)])
+           [graph-buffer (format-graph-buffer head commits)]
+           [tagged-subject
+             (string-append "graph-tag "
+               (hash-ref (car commits) 'subject))])
       (xit-test-assert! (>= (length branches) 2)
         "list branches including current and merged topic")
       (xit-test-contains! branch-buffer "Branches ("
@@ -154,10 +157,12 @@
         "render full branch graph")
       (xit-test-contains! graph-buffer "merge source change"
         "graph includes branch commit subject")
-      (xit-test-contains! graph-buffer "tag: graph-tag"
-        "graph shows local tag decoration")
+      (xit-test-contains! graph-buffer tagged-subject
+        "graph shows local tag before commit subject")
       (xit-test-contains! (car (commits-display-lines commits)) "o"
         "graph rows include commit nodes"))
+    (xit-test-assert! (member "graph-tag" (git-tag-list repo))
+      "tag list includes local tag for branch source picker")
     void))
 
 (define (xit-run-conflict-tests root)
@@ -460,9 +465,9 @@
     (xit-commit-all! repo "tag base")
     (let* ([base-hash (xit-head-hash repo)]
            [created (begin
-                      (xit-write-text! tracked "head\n")
-                      (xit-commit-all! repo "tag head")
-                      (git-tag-create! repo base-hash "v1"))])
+                     (xit-write-text! tracked "head\n")
+                     (xit-commit-all! repo "tag head")
+                     (git-tag-create! repo base-hash "v1"))])
       (xit-test-assert! (not (git-tag-push-args repo "v1"))
         "tag push has no args before a remote exists")
       (xit-test-assert! (hash-ref created 'success)
@@ -482,23 +487,36 @@
           "create lightweight tag when tag.gpgSign is enabled")
         (xit-test-equal! "commit"
           (trim (hash-ref (git-exec repo
-                              '("cat-file" "-t" "refs/tags/v-signed"))
-            'stdout))
+                           '("cat-file" "-t" "refs/tags/v-signed"))
+                 'stdout))
           "tag.gpgSign does not turn tag into an annotated object"))
       (xit-git-ok! repo '("config" "--unset" "tag.gpgSign"))
+      (xit-test-assert! (member "v1" (git-tag-list repo))
+        "list local tags for branch source picker")
+      (let ([checkout (git-tag-checkout! repo "v1")])
+        (xit-test-assert! (hash-ref checkout 'success)
+          "check out local tag")
+        (xit-test-equal! base-hash (xit-head-hash repo)
+          "tag checkout moves HEAD to tagged commit")
+        (xit-test-equal! "HEAD (detached)"
+          (hash-ref (git-head-info repo) 'branch)
+          "tag checkout leaves detached HEAD"))
+      (xit-test-assert! (not (hash-ref (git-tag-checkout! repo "missing-tag")
+                              'success))
+        "reject checking out missing tag")
       (xit-test-assert! (not (hash-ref (git-tag-create! repo base-hash "v1")
-                             'success))
+                              'success))
         "reject duplicate tag name")
       (xit-test-assert! (not (hash-ref (git-tag-create! repo base-hash "   ")
-                             'success))
+                              'success))
         "reject empty tag name")
       (xit-test-assert! (not (hash-ref (git-tag-create! repo base-hash "bad name")
-                             'success))
+                              'success))
         "reject invalid tag name")
       (xit-test-assert! (not (hash-ref (git-tag-create! repo
-                                      "0000000000000000000000000000000000000000"
-                                      "v2")
-                             'success))
+                                        "0000000000000000000000000000000000000000"
+                                        "v2")
+                              'success))
         "reject tag on missing commit")
       (xit-git-ok! repo (list "remote" "add" "origin" remote))
       (xit-test-equal! '("push" "origin" "refs/tags/v1:refs/tags/v1")

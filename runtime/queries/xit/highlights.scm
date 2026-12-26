@@ -74,5 +74,8 @@
 @function
 (commit (commit_author) @type)
 (commit (commit_subject) @string)
+(commit_tag)
+@markup.bold
+(commit_tag (tag_name) @constant)
 (decoration_branch)
 @diff.plus

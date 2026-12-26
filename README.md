@@ -153,11 +153,12 @@ drawn with two characters per cell, so a curved `╮` / `╯` is connected by a
 `─` bridge in the same graph prefix. Non-breaking spaces keep
 author/graph and graph/message visibly separated while the author stays inside
 its own highlight capture. The merge subject names the branch that was merged
-in, and the `← branch` decoration identifies the branch it landed on; local
-tags appear alongside it as `tag: <name>`. The decoration text uses the diff
-color. Tree-sitter gives hashes, authors, graph
-glyphs, commit messages and branch/tag names separate highlight captures, so
-each uses a different color from the active Helix theme.
+in, local tag names appear directly before the commit message as
+`<tag> <message>` and are highlighted in a distinct color with bold text, and
+the `← branch` decoration identifies the branch it landed on. The branch
+decoration uses the diff color. Tree-sitter gives hashes, authors, graph glyphs,
+commit messages, tags and branch names separate highlight captures, so each
+uses a different color from the active Helix theme.
 
 Press `T` on a commit row in the Commit Graph section of `*git*` or in
 `*git-graph*` to enter a lightweight tag name for that commit. If an `origin`
@@ -189,21 +190,23 @@ which row is under the cursor. Check out the branch you want to sync before
 using either key. Successful push/pull refreshes the counts; fetching never
 pulls automatically.
 
-Press `c` to open a source prompt. Start typing to filter the suggestions
-automatically; use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move.
-Press `enter` on a matching local source to enter a name for a new branch from
-the checked-out branch. Press `enter` on a remote ref to switch to its local
-tracking branch, creating it if needed, without another prompt. If the typed
-query matches no source, `enter` creates and switches to a branch with that name
+Press `c` to open a source prompt listing the checked-out branch, cached remote
+branches, and local tags. Start typing to filter the suggestions automatically;
+use `tab`/`shift-tab`, the arrow keys, or `C-n`/`C-p` to move. Press `enter` on a
+matching local branch to enter a name for a new branch from it. Press `enter` on
+a remote ref to switch to its local tracking branch, creating it if needed,
+without another prompt. Press `enter` on a tag to check it out directly on a
+detached HEAD. If the typed query matches no source (and there are no remote or
+tag sources to list), `enter` creates and switches to a branch with that name
 from the checked-out branch. Press `esc` or `C-c` to cancel; `C-u` clears the
-filter. The source list uses cached remote refs, so no additional network
-request is needed and the workflow remains available offline.
+filter. The source list uses cached remote refs and local tags, so no additional
+network request is needed and the workflow remains available offline.
 
 | Action | Key |
 |---|---|
 | Check out branch | `ret` |
 | Diff current branch against selected (`current...selected`) | `tab` |
-| Create from the checked-out branch or check out a remote branch | `c` |
+| Create from a branch, or check out a remote branch or tag | `c` |
 | Delete selected branch | `D` |
 | Rename selected local branch | `R` |
 | Merge selected branch into current branch | `M` |

@@ -106,6 +106,7 @@ module.exports = grammar({
         field("author", $.commit_author),
         field("graph", $.graph_prefix),
         /[\u00A0]/,
+        optional(field("tags", $.commit_tags)),
         field("subject", $.commit_subject),
         optional($.commit_decoration)
       ),
@@ -115,7 +116,12 @@ module.exports = grammar({
     graph_prefix: () => token(/[*o|│─╮╯╰╭┴┬╷╵╶\\\/ -]+/),
     commit_hash: () => token(/[0-9a-f]{7,40}/),
     commit_author: () => token(/[^\u00A0\n\r]+\u00A0/),
-    commit_subject: () => token(/[^\n\r←]*[^\n\r← ]/),
+    commit_tags: $ =>
+      repeat1(seq(field("tag", $.commit_tag), /[ ]/)),
+    commit_tag: $ =>
+      seq(/\u2060/, field("name", $.tag_name)),
+    tag_name: () => token(/[^ \u2060\n\r]+/),
+    commit_subject: () => token(/[^\n\r←\u2060]*[^\n\r← \u2060]/),
     commit_decoration: $ =>
       seq($.decoration_arrow, field("branch", $.decoration_branch)),
     decoration_arrow: () => token(/[ ]{2}←[ ]/),

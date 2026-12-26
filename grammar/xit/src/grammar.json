@@ -494,6 +494,22 @@
           "value": "[\\u00A0]"
         },
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "tags",
+              "content": {
+                "type": "SYMBOL",
+                "name": "commit_tags"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "FIELD",
           "name": "subject",
           "content": {
@@ -544,11 +560,55 @@
         "value": "[^\\u00A0\\n\\r]+\\u00A0"
       }
     },
+    "commit_tags": {
+      "type": "REPEAT1",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "tag",
+            "content": {
+              "type": "SYMBOL",
+              "name": "commit_tag"
+            }
+          },
+          {
+            "type": "PATTERN",
+            "value": "[ ]"
+          }
+        ]
+      }
+    },
+    "commit_tag": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "PATTERN",
+          "value": "\\u2060"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "tag_name"
+          }
+        }
+      ]
+    },
+    "tag_name": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "[^ \\u2060\\n\\r]+"
+      }
+    },
     "commit_subject": {
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "[^\\n\\r←]*[^\\n\\r← ]"
+        "value": "[^\\n\\r←\\u2060]*[^\\n\\r← \\u2060]"
       }
     },
     "commit_decoration": {

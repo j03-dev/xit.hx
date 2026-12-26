@@ -69,7 +69,8 @@
                   (xit-install-buffer-keymap! XIT-GRAPH-BUFFER-NAME
                     XIT-GRAPH-KEYMAPS)
                   (helix.keymaps.#%add-reverse-mapping
-                    (doc-id->usize doc-id) XIT-GRAPH-BUFFER-NAME)
+                    (doc-id->usize doc-id)
+                    XIT-GRAPH-BUFFER-NAME)
                   (refresh-graph-buffer! 4)
                   (xit-set-buffer-language! "xit" "git-commit"))))))))))
 
@@ -114,12 +115,12 @@
   (let ([current (xit-current-doc-id)])
     (cond
       [(and current
-         (equal? current *xit-graph-doc-id*)
-         (graph-buffer-alive?))
+          (equal? current *xit-graph-doc-id*)
+          (graph-buffer-alive?))
         (current-graph-buffer-commit)]
       [(and current
-         (equal? current (xit-state-ref 'doc-id))
-         (git-buffer-alive?))
+          (equal? current (xit-state-ref 'doc-id))
+          (git-buffer-alive?))
         (current-status-buffer-commit)]
       [else #false])))
 
@@ -127,12 +128,12 @@
   (let ([current (xit-current-doc-id)])
     (cond
       [(and current
-         (equal? current *xit-graph-doc-id*)
-         (graph-buffer-alive?))
+          (equal? current *xit-graph-doc-id*)
+          (graph-buffer-alive?))
         *xit-graph-dir*]
       [(and current
-         (equal? current (xit-state-ref 'doc-id))
-         (git-buffer-alive?))
+          (equal? current (xit-state-ref 'doc-id))
+          (git-buffer-alive?))
         (xit-state-ref 'dir)]
       [else #false])))
 
@@ -164,7 +165,7 @@
     (if commit
       (let* ([hash (hash-ref commit 'full)]
              [res (git-exec (xit-state-ref 'dir)
-                    (list "show" "-s" "--format=%B" hash))])
+                   (list "show" "-s" "--format=%B" hash))])
         (if (hash-ref res 'ok)
           (open-commit-buffer! #false hash (hash-ref res 'stdout))
           (xit-error (hash-ref res 'stderr))))
@@ -206,8 +207,8 @@
                               #true
                               dir))
                           (xit-info (string-append (hash-ref res 'message)
-                                       " (no origin remote)")))
-                        (xit-error (hash-ref res 'message))))))))))
+                                     " (no origin remote)")))
+                        (xit-error (hash-ref res 'message)))))))))))
       (xit-error "No commit under cursor")))
   void)
 
