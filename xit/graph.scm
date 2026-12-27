@@ -175,8 +175,8 @@
   void)
 
 ;;@doc
-;; Create a lightweight tag on the commit under the cursor and push it when
-;; an origin remote exists.
+;; Create a local lightweight tag on the commit under the cursor. Tags are
+;; published later with the Push action (P).
 (define (git-graph-tag)
   (unless (xit-state-ref 'dir)
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
@@ -191,47 +191,12 @@
           (lambda (name)
             (let ([tag (trim (or name ""))])
               (when (not (string=? tag ""))
-                (let* ([args (git-tag-push-args dir tag)]
-                       [retry?
-                         (and args (git-tag-at-commit? dir tag hash))])
-                  (cond
-                    [(and args (xit-remote-busy?))
-                      (xit-error
-                        "Cannot push tag: another remote operation is already running")]
-                    [retry?
-                      (xit-info (string-append "Retrying push of local tag: " tag))
-                      (xit-remote! "Push tag"
-                        (string-append "Pushing tag " tag "...")
-                        (string-append "Pushed tag " tag)
-                        args
-                        #false
-                        #false
-                        #true
-                        dir
-                        (string-append "Tag " tag
-                          " exists locally but could not be pushed; press T on the same commit to retry"))]
-                    [else
-                      (let ([res (git-tag-create! dir hash tag)])
-                        (if (hash-ref res 'success)
-                          (if args
-                            (begin
-                              (xit-info (hash-ref res 'message))
-                              (xit-state-call 'refresh-open-buffers)
-                              (xit-remote! "Push tag"
-                                (string-append "Pushing tag " tag "...")
-                                (string-append "Pushed tag " tag)
-                                args
-                                #false
-                                #false
-                                #true
-                                dir
-                                (string-append "Tag " tag
-                                  " was created locally but could not be pushed; press T on the same commit to retry")))
-                            (begin
-                              (xit-info (string-append (hash-ref res 'message)
-                                         " (no origin remote)"))
-                              (xit-state-call 'refresh-open-buffers)))
-                          (xit-error (hash-ref res 'message))))])))))))
+                (let ([res (git-tag-create! dir hash tag)])
+                  (if (hash-ref res 'success)
+                    (begin
+                      (xit-info (hash-ref res 'message))
+                      (xit-state-call 'refresh-open-buffers))
+                    (xit-error (hash-ref res 'message)))))))))
       (xit-error "No commit under cursor")))
   void)
 

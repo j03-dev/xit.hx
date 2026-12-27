@@ -35,10 +35,8 @@
   git-push!
   git-pull!
   git-tag-create!
-  git-tag-push-args
   git-tag-list
   git-tag-checkout!
-  git-tag-at-commit?
   git-branch-list
   git-remote-branch-sources
   git-local-branch?
@@ -2288,20 +2286,26 @@
 
 ;; Build push arguments. A branch whose upstream is missing or still points at
 ;; the branch it was created from is published to origin with --set-upstream.
+;; Pushing also publishes all local tags with --tags.
 (define (git-push-args dir)
   (let* ([head (git-head-info dir)]
          [branch (hash-ref head 'branch)]
          [upstream (hash-ref head 'upstream)]
          [expected-upstream (string-append "origin/" branch)]
          [origin? (hash-ref (git-exec dir '("remote" "get-url" "origin")) 'ok)]
+         [detached? (string=? branch "HEAD (detached)")]
+         [has-commits? (git-has-commits? dir)]
          [needs-upstream? (or (not upstream)
                            (not (string=? upstream expected-upstream)))])
-    (if (and origin?
-         (git-has-commits? dir)
-         needs-upstream?
-         (not (string=? branch "HEAD (detached)")))
-      (list "push" "--set-upstream" "origin" branch)
-      '("push"))))
+    (cond
+      [(and origin? (not detached?) has-commits? needs-upstream?)
+        (list "push" "--set-upstream" "--tags" "origin" branch)]
+      [(and origin? (not detached?) has-commits?)
+        (list "push" "--tags" "origin" branch)]
+      [origin?
+        (list "push" "--tags" "origin")]
+      [else
+        '("push")])))
 
 ;; Push current branch
 (define (git-push! dir)
@@ -2336,16 +2340,6 @@
                (string-append "refs/tags/" tag)))
     'ok))
 
-;; Check whether an existing local tag points at the selected commit.
-(define (git-tag-at-commit? dir tag-name commit-hash)
-  (let ([tag (trim tag-name)]
-        [target (trim commit-hash)])
-    (and (not (string=? tag ""))
-      (git-tag-exists? dir tag)
-      (let ([tag-hash (git-resolve-commit dir (string-append "refs/tags/" tag))]
-            [commit (git-resolve-commit dir target)])
-        (and tag-hash commit (string=? tag-hash commit))))))
-
 ;; Create a lightweight tag pointing at a specific commit.
 (define (git-tag-create! dir commit-hash tag-name)
   (let* ([tag (trim tag-name)]
@@ -2379,15 +2373,6 @@
               (hash 'success #false
                 'message
                 (if (string=? err "") "Failed to create tag" err)))))])))
-
-;; Build arguments for pushing a tag to origin, or #false when origin is absent.
-(define (git-tag-push-args dir tag-name)
-  (let ([tag (trim tag-name)])
-    (if (and (not (string=? tag ""))
-         (hash-ref (git-exec dir '("remote" "get-url" "origin")) 'ok))
-      (list "push" "origin"
-        (string-append "refs/tags/" tag ":refs/tags/" tag))
-      #false)))
 
 ;; Resolve conflict using OURS version and stage
 (define (git-resolve-ours! dir path)

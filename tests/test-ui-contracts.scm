@@ -6,7 +6,8 @@
   (let ([plugin (xit-read-text "xit.scm")]
         [commit (xit-read-text "xit/commit.scm")]
         [state (xit-read-text "xit/state.scm")]
-        [readme (xit-read-text "README.md")])
+        [readme (xit-read-text "README.md")]
+        [graph (xit-read-text "xit/graph.scm")])
     (xit-test-not-contains! state "get-language-config"
       "language selection does not use an unavailable Helix identifier")
     (xit-test-contains! state "(require \"helix/components.scm\")"
@@ -126,8 +127,10 @@
       "graph keymap dispatches tag action")
     (xit-test-contains! readme "lightweight tag"
       "README documents tag creation")
-    (xit-test-contains! readme "refs/tags/<tag>"
-      "README documents tag pushing")
+    (xit-test-contains! readme "`--tags`"
+      "README documents tag pushing with P")
+    (xit-test-not-contains! graph "xit-remote!"
+      "tag creation leaves pushing to the P action")
     (xit-test-contains! state ":xit-ui-action commit-abort"
       "commit keymap dispatches abort action")
     (xit-test-contains! commit "(register-hook 'document-saved"

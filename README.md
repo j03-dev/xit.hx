@@ -89,7 +89,8 @@ commands and inline folds.
 More keys in `*git*`: `C` amend commit, `S` / `U` stage or unstage all,
 `P` / `p` push or pull. On first push, or when a branch
 still points at the upstream of the branch it was created from, xit uses
-`git push --set-upstream origin <branch>` when `origin` exists. Closing with
+`git push --set-upstream --tags origin <branch>` when `origin` exists. Pushing
+also publishes all local tags with `--tags`. Closing with
 `q`, committing (or aborting), pulling and pushing reload all open Helix files
 from disk.
 
@@ -161,12 +162,11 @@ commit messages, tags and branch names separate highlight captures, so each
 uses a different color from the active Helix theme.
 
 Press `T` on a commit row in the Commit Graph section of `*git*` or in
-`*git-graph*` to enter a lightweight tag name for that commit. If an `origin`
-remote exists, xit pushes the new tag asynchronously
-(`git push origin refs/tags/<tag>:refs/tags/<tag>`); otherwise the tag stays
-local. If the push fails, the local tag remains; pressing `T` on the same commit
-with the same tag name retries the push. On an unmerged file row, `T` still
-resolves the conflict using the incoming version.
+`*git-graph*` to enter a lightweight tag name for that commit. The tag is
+created locally and open views refresh; it is not pushed automatically. Press
+`P` in `*git*` or `*git-branches*` (or run `:Git push`) to push the checked-out
+branch and all local tags (`git push --tags ...`). On an unmerged file row, `T`
+still resolves the conflict using the incoming version.
 
 Unfolding a file's inline diff does not break the surrounding section: later
 files keep their modified/added/deleted colors, and the `M` status letter keeps
@@ -186,10 +186,10 @@ while an explicit `r` reports its result. Fetching never pulls or changes the
 working tree. If fetching fails (for example, while offline), cached upstream
 refs remain available and the manager stays usable.
 
-`P` pushes and `p` pulls only the checked-out branch (`HEAD`), regardless of
-which row is under the cursor. Check out the branch you want to sync before
-using either key. Successful push/pull refreshes the counts; fetching never
-pulls automatically.
+`P` pushes and `p` pulls the checked-out branch (`HEAD`), regardless of which
+row is under the cursor. Pushing also publishes local tags with `--tags`. Check
+out the branch you want to sync before using either key. Successful push/pull
+refreshes the counts; fetching never pulls automatically.
 
 Press `c` to open a source prompt listing the checked-out branch, cached remote
 branches, and local tags. Start typing to filter the suggestions automatically;
@@ -213,7 +213,7 @@ needed and the workflow remains available offline.
 | Delete selected branch | `D` |
 | Rename selected local branch | `R` |
 | Merge selected branch into current branch | `M` |
-| Pull / push checked-out branch | `p` / `P` |
+| Pull branch / push branch and local tags | `p` / `P` |
 | Fetch and refresh / close / help | `r` / `q` / `?` |
 
 Delete and discard require typed confirmation before they run. Branch deletion
