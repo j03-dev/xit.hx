@@ -194,6 +194,18 @@
       "detect merge in progress")
     (xit-test-equal! "incoming" (git-merge-branch-name repo)
       "identify incoming branch")
+    (let* ([snapshot (git-repo-snapshot repo)]
+           [merge-info (hash-ref snapshot 'merge-info)]
+           [buffer (format-status-buffer repo (hash-ref snapshot 'head)
+                     (hash-ref snapshot 'entries) (hash-ref snapshot 'commits)
+                     #false '("ours file.txt") (hash-ref snapshot 'graph-lines)
+                     merge-info (box (hash)))])
+      (xit-test-contains! buffer "Merging: incoming (2 unresolved)"
+        "status renders merge metadata from the snapshot")
+      (xit-test-contains! buffer "incoming ours"
+        "expanded conflict renders incoming content from the selected file")
+      (xit-test-not-contains! buffer "incoming theirs"
+        "collapsed conflict omits the other file's diff"))
     (let ([unmerged (hash-ref (git-status-entries repo) 'unmerged)])
       (xit-test-equal! 2 (length unmerged) "status lists both conflict files")
       (xit-test-assert! (hash-ref (git-resolve-ours! repo "ours file.txt")
@@ -212,6 +224,9 @@
       "continue resolved merge")
     (xit-test-assert! (not (git-merge-in-progress? repo))
       "merge continuation clears merge state")
+    (xit-test-equal! (hash 'active #false 'branch #false)
+      (hash-ref (git-repo-snapshot repo) 'merge-info)
+      "a fresh snapshot clears merge metadata after continuation")
     void))
 
 (define (xit-run-remote-tests root)
@@ -750,6 +765,90 @@
         "gone upstream reports zero behind"))
     void))
 
+(define (xit-run-graph-refresh-tests root)
+  (let* ([repo (xit-new-repo! root "graph refresh repo")]
+         [path (path-join repo "history.txt")])
+    (xit-write-text! path "old\n")
+    (xit-commit-all! repo "old graph subject")
+    (let* ([previous (git-graph-snapshot repo)]
+           [forced (git-graph-snapshot repo previous #true
+                     (hash-ref previous 'fingerprint))])
+      (xit-test-assert! (not (eq? previous forced))
+        "forced refresh rebuilds a graph even with matching refs")
+      (xit-test-equal! (hash-ref previous 'lines) (hash-ref forced 'lines)
+        "forced refresh preserves graph output for unchanged history")
+      (xit-write-text! path "new\n")
+      (xit-commit-all! repo "new graph subject")
+      (xit-write-text! path "pending\n")
+      (let* ([partials '()]
+             [snapshot (git-repo-snapshot repo previous #false
+                         (lambda (partial)
+                           (set! partials (cons partial partials))))])
+        (xit-test-equal! 1 (length partials)
+          "refresh after a commit emits one intermediate snapshot")
+        (let* ([partial (car partials)]
+               [head (hash-ref partial 'head)]
+               [commits (hash-ref partial 'commits)]
+               [lines (hash-ref partial 'graph-lines)]
+               [loading? (hash-ref partial 'graph-loading?)]
+               [graph (format-graph-buffer head commits lines loading?)]
+               [status (format-status-buffer repo head (hash-ref partial 'entries)
+                         commits #false '() lines (hash-ref partial 'merge-info)
+                         #false loading?)])
+          (xit-test-assert! loading? "intermediate snapshot marks loading")
+          (xit-test-contains! graph "old graph subject"
+            "graph keeps previous history visible while loading")
+          (xit-test-not-contains! graph "Loading commit graph..."
+            "graph does not replace available commits with a placeholder")
+          (xit-test-contains! status "old graph subject"
+            "status keeps previous history visible while loading")
+          (xit-test-contains! status "Unstaged (1)"
+            "intermediate status already reflects new worktree changes")
+          (xit-test-not-contains! status "new graph subject"
+            "intermediate status still displays the previous graph"))
+        (xit-test-equal! "new graph subject"
+          (hash-ref (car (hash-ref snapshot 'commits)) 'subject)
+          "completed refresh replaces the previous graph")))
+    (xit-git-ok! repo '("checkout" "--detach" "HEAD"))
+    (let ([branches (git-branch-list repo)])
+      (xit-test-equal! 1 (length branches)
+        "detaching HEAD leaves the local branch listed")
+      (xit-test-equal! #false (git-branch-head-info branches)
+        "detached HEAD does not report the listed branch as current"))
+    void))
+
+(define (xit-run-staged-preview-tests root)
+  (let* ([repo (xit-new-repo! root "staged preview repo")]
+         [tracked "preview [literal].txt"]
+         [path (path-join repo tracked)]
+         [added (path-join repo "new preview.txt")])
+    (xit-write-text! path "initial text\n")
+    (xit-commit-all! repo "preview base")
+    (xit-write-text! path "index text\n")
+    (xit-write-text! added "new staged file\n")
+    (xit-git-ok! repo '("add" "--all"))
+    (xit-write-text! path "worktree text\n")
+    (let* ([preview (git-staged-diff repo)]
+           [snapshot (git-repo-snapshot repo)]
+           [buffer (format-status-buffer repo (hash-ref snapshot 'head)
+                     (hash-ref snapshot 'entries) (hash-ref snapshot 'commits)
+                     #false (list tracked) (hash-ref snapshot 'graph-lines)
+                     (hash-ref snapshot 'merge-info) (box (hash)))])
+      (xit-test-contains! preview "+index text"
+        "commit preview includes the staged version of a partially staged file")
+      (xit-test-contains! preview "+new staged file"
+        "commit preview includes changes from multiple staged files")
+      (xit-test-not-contains! preview "worktree text"
+        "commit preview excludes changes that were never staged")
+      (xit-test-contains! buffer "-initial text\n    +index text"
+        "expanded staged entry compares the index with HEAD")
+      (xit-test-contains! buffer "-index text\n    +worktree text"
+        "expanded unstaged entry has a separate diff for the same path"))
+    (xit-git-ok! repo '("reset" "HEAD" "--"))
+    (xit-test-equal! "" (git-staged-diff repo)
+      "commit preview is empty when only worktree changes remain")
+    void))
+
 (define (xit-run-workflow-tests root)
   (xit-run-git-process-safety-tests root)
   (xit-run-status-diff-commit-tests root)
@@ -761,4 +860,6 @@
   (xit-run-merge-abort-tests root)
   (xit-run-performance-cache-tests root)
   (xit-run-tracking-cache-tests root)
+  (xit-run-graph-refresh-tests root)
+  (xit-run-staged-preview-tests root)
   void)

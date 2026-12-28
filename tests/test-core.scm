@@ -3,7 +3,30 @@
 
 (provide xit-run-core-tests)
 
+(define (xit-test-graph-commit short parents subject)
+  (hash 'hash short 'full short 'parents parents 'author "Author"
+    'subject subject 'decoration ""))
+
+(define (xit-run-graph-rendering-tests)
+  (let* ([commits
+           (list (xit-test-graph-commit "aaaaaaa" '("bbbbbbb" "ccccccc") "Merge")
+             (xit-test-graph-commit "bbbbbbb" '("ddddddd") "Main")
+             (xit-test-graph-commit "ccccccc" '("ddddddd") "Topic")
+             (xit-test-graph-commit "ddddddd" '() "Root"))]
+         [rows (commits-display-lines commits)])
+    (xit-test-equal! '() (commits-display-lines '()) "empty graph has no rows")
+    (xit-test-equal! '("aaaaaaa" "bbbbbbb" "ccccccc" "ddddddd")
+      (map commit-hash-from-line rows)
+      "graph renders each commit in history order")
+    (xit-test-contains! (car rows) "o─"
+      "merge row connects to a second parent lane")
+    (xit-test-contains! (cadr rows) "│"
+      "topic lane stays visible while the main parent is rendered")
+    (xit-test-contains! (list-ref rows 3) "Root"
+      "both lanes reach their shared root")))
+
 (define (xit-run-core-tests)
+  (xit-run-graph-rendering-tests)
   (let* ([branch (parse-branch-header
                    "## feature...origin/feature [ahead 2, behind 1]")]
          [nul (string (integer->char 0))]
