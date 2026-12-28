@@ -480,7 +480,7 @@
               acc)
             acc))))))
 
-(define (git-recent-commits dir [count #false])
+(define (git-recent-commits-result dir [count #false])
   (let* ([fs (string (integer->char 31))]
          [fmt (string-append "%H" fs "%h" fs "%an" fs "%P" fs "%s" fs "%d")]
          [args (append
@@ -493,22 +493,38 @@
                 (list (string-append "--format=" fmt)))]
          [res (git-exec dir args)])
     (if (hash-ref res 'ok)
-      (parse-commit-log (hash-ref res 'stdout) fs)
-      '())))
+      (hash 'ok #true 'commits (parse-commit-log (hash-ref res 'stdout) fs))
+      (hash 'ok #false 'commits '()))))
 
-;; Cheap fingerprint of exactly the refs that feed the graph (`git log
-;; --branches --tags`). Reuse the cached commit list and rendered graph when it
-;; has not changed instead of re-running the whole history query.
+(define (git-recent-commits dir [count #false])
+  (hash-ref (git-recent-commits-result dir count) 'commits))
+
+(define (git-shallow-fingerprint dir)
+  (let ([shallow-path (git-internal-path dir "shallow")])
+    (if (path-exists? shallow-path)
+      (with-handler
+        (lambda (_) "shallow:unreadable")
+        (call-with-input-file shallow-path read-port-to-string))
+      "")))
+
+;; Cheap fingerprint of exactly the refs and shallow boundaries that feed the
+;; graph (`git log --branches --tags`). Reuse the cached commit list and
+;; rendered graph when it has not changed instead of re-running the whole
+;; history query.
 (define (git-refs-fingerprint dir)
   (let* ([fs (string (integer->char 31))]
          [fmt (string-append "%(refname)" fs "%(objectname)")]
          [res (git-exec dir
                (list "for-each-ref" (string-append "--format=" fmt)
                  "refs/heads"
-                 "refs/tags"))])
-    (if (hash-ref res 'ok)
-      (hash-ref res 'stdout)
-      "")))
+                 "refs/tags"))]
+         [refs (if (hash-ref res 'ok)
+                 (hash-ref res 'stdout)
+                 "")]
+         [shallow (git-shallow-fingerprint dir)])
+    (if (string=? shallow "")
+      refs
+      (string-append refs "\n--shallow--\n" shallow))))
 
 (define (commit-index-by-short-hash commits)
   ;; Older entries are inserted first so the newest matching commit wins,
@@ -534,12 +550,17 @@
 (define (git-graph-snapshot dir [previous #false] [force? #false]
          [fingerprint #false])
   (let* ([fp (or fingerprint (git-refs-fingerprint dir))]
+         [prev-fp (and previous (hash-try-get previous 'fingerprint))]
          [reuse? (and (not force?)
                   previous
-                  (string=? fp (hash-ref previous 'fingerprint)))])
+                  (string? prev-fp)
+                  (string=? fp prev-fp))])
     (if reuse?
       previous
-      (make-graph-snapshot fp (git-recent-commits dir)))))
+      (let ([res (git-recent-commits-result dir)])
+        (if (hash-ref res 'ok)
+          (make-graph-snapshot fp (hash-ref res 'commits))
+          (make-graph-snapshot #false '()))))))
 
 (define (empty-graph-snapshot fingerprint)
   (hash 'fingerprint fingerprint
@@ -558,8 +579,9 @@
   (hash-try-get (unbox *git-graph-snapshot-cache*) dir))
 
 (define (git-store-graph-snapshot! dir snapshot)
-  (set-box! *git-graph-snapshot-cache*
-    (hash-insert (unbox *git-graph-snapshot-cache*) dir snapshot))
+  (when (string? (hash-try-get snapshot 'fingerprint))
+    (set-box! *git-graph-snapshot-cache*
+      (hash-insert (unbox *git-graph-snapshot-cache*) dir snapshot)))
   snapshot)
 
 ;; Rendered commit rows start with their hash.
@@ -1341,9 +1363,12 @@
          [head (hash-ref entries 'branch)]
          [merge (git-merge-info dir)]
          [fingerprint (git-refs-fingerprint dir)]
+         [prev-fp (and previous-graph
+                   (hash-try-get previous-graph 'fingerprint))]
          [reuse? (and (not force-graph?)
                   previous-graph
-                  (string=? fingerprint (hash-ref previous-graph 'fingerprint)))])
+                  (string? prev-fp)
+                  (string=? fingerprint prev-fp))])
     (unless reuse?
       (when on-graph-miss
         (let ([graph (or previous-graph (empty-graph-snapshot fingerprint))])
@@ -1365,7 +1390,10 @@
               #true)))))
     (let ([graph (if reuse?
                   previous-graph
-                  (make-graph-snapshot fingerprint (git-recent-commits dir)))])
+                  (let ([res (git-recent-commits-result dir)])
+                    (if (hash-ref res 'ok)
+                      (make-graph-snapshot fingerprint (hash-ref res 'commits))
+                      (make-graph-snapshot #false '()))))])
       (hash 'dir dir
         'entries
         entries

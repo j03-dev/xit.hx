@@ -815,6 +815,23 @@
         "detaching HEAD leaves the local branch listed")
       (xit-test-equal! #false (git-branch-head-info branches)
         "detached HEAD does not report the listed branch as current"))
+    (let* ([shallow-file (path-join repo ".git/shallow")]
+           [before (git-graph-snapshot repo)])
+      (xit-write-text! shallow-file (string-append (xit-head-hash repo) "\n"))
+      (let ([with-shallow (git-graph-snapshot repo before #false)])
+        (xit-test-assert! (not (eq? before with-shallow))
+          "shallow boundary change invalidates cached graph snapshot"))
+      (delete-file! shallow-file))
+    (let* ([failed-snap (hash 'fingerprint #false 'commits '() 'lines '() 'index (hash))]
+           [fresh-repo (xit-new-repo! root "failed cache repo")])
+      (git-store-graph-snapshot! fresh-repo failed-snap)
+      (xit-test-equal! #false (git-cached-graph-snapshot fresh-repo)
+        "failed graph snapshot is not stored in cache")
+      (xit-write-text! (path-join fresh-repo "a.txt") "hello\n")
+      (xit-commit-all! fresh-repo "after failure")
+      (let ([recovered (git-graph-snapshot fresh-repo failed-snap #false)])
+        (xit-test-equal! 1 (length (hash-ref recovered 'commits))
+          "graph snapshot retries after a failed snapshot")))
     void))
 
 (define (xit-run-staged-preview-tests root)

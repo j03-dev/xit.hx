@@ -75,11 +75,14 @@
   ;; and graph are open, one repository snapshot feeds both buffers instead of
   ;; loading the full commit history twice.
   (cond
-    [(and (git-buffer-alive?) (graph-buffer-alive?))
+    [(and (git-buffer-alive?)
+       (graph-buffer-alive?)
+       (equal? (xit-state-ref 'dir) (graph-buffer-dir)))
       (refresh-git-buffer! #false #false #false
         (lambda (dir snapshot) (apply-graph-snapshot! dir snapshot)))]
-    [(git-buffer-alive?) (refresh-git-buffer!)]
-    [(graph-buffer-alive?) (refresh-graph-buffer!)])
+    [else
+      (when (git-buffer-alive?) (refresh-git-buffer!))
+      (when (graph-buffer-alive?) (refresh-graph-buffer!))])
   (when (branch-buffer-alive?)
     (refresh-branch-buffer!))
   void)

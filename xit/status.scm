@@ -18,6 +18,7 @@
   current-selection-targets)
 
 (define *xit-status-snapshot* #false)
+(define *xit-status-rendered-dir* #false)
 (define *xit-status-diff-cache* (box (hash)))
 (define *xit-status-refresh-busy?* #false)
 (define *xit-status-refresh-pending?* #false)
@@ -31,6 +32,7 @@
 ;; Render an already-built repository snapshot. This does no Git work for
 ;; status/commits/graph; only newly expanded file diffs are fetched and cached.
 (define (render-status-snapshot! dir snapshot target-line)
+  (set! *xit-status-rendered-dir* dir)
   (let* ([head-info (hash-ref snapshot 'head)]
          [entries (hash-ref snapshot 'entries)]
          [commits (hash-ref snapshot 'commits)]
@@ -61,7 +63,7 @@
 
 ;; Fast first paint: render status entries immediately while the full commit
 ;; graph is still being loaded in the worker thread.
-(define (status-apply-partial! generation doc-id dir snapshot target-line)
+(define (status-apply-partial! generation doc-id dir snapshot target-box)
   (when (and (= generation *xit-status-refresh-generation*)
          (not (= generation *xit-status-refresh-completed-generation*))
          (git-buffer-alive?)
@@ -69,11 +71,13 @@
          (string=? dir (xit-state-ref 'dir)))
     (set! *xit-status-snapshot* snapshot)
     (set! *xit-status-diff-cache* (box (hash)))
-    (xit-with-doc-focus doc-id
-      (lambda ()
-        (render-status-snapshot! dir snapshot target-line)))))
+    (let ([target-line (unbox target-box)])
+      (set-box! target-box #false)
+      (xit-with-doc-focus doc-id
+        (lambda ()
+          (render-status-snapshot! dir snapshot target-line))))))
 
-(define (status-apply-snapshot! generation doc-id dir snapshot target-line)
+(define (status-apply-snapshot! generation doc-id dir snapshot target-box)
   (when (and (= generation *xit-status-refresh-generation*)
          (git-buffer-alive?)
          (equal? doc-id (xit-state-ref 'doc-id))
@@ -83,9 +87,11 @@
     ;; A full refresh may reflect changed file contents, so expanded diffs are
     ;; recomputed on the next render. Fold/unfold reuses this cache.
     (set! *xit-status-diff-cache* (box (hash)))
-    (xit-with-doc-focus doc-id
-      (lambda ()
-        (render-status-snapshot! dir snapshot target-line)))
+    (let ([target-line (unbox target-box)])
+      (set-box! target-box #false)
+      (xit-with-doc-focus doc-id
+        (lambda ()
+          (render-status-snapshot! dir snapshot target-line))))
     (when *xit-status-refresh-current-callback*
       (let ([callback *xit-status-refresh-current-callback*])
         (set! *xit-status-refresh-current-callback* #false)
@@ -93,20 +99,23 @@
 
 ;; Render a superseded refresh result so a focus/refresh event during the
 ;; first load does not throw away an already-finished full graph.
-(define (status-apply-preview! doc-id dir snapshot target-line)
+(define (status-apply-preview! doc-id dir snapshot target-box)
   (when (and (git-buffer-alive?)
          (equal? doc-id (xit-state-ref 'doc-id))
          (string=? dir (xit-state-ref 'dir)))
     (set! *xit-status-snapshot* snapshot)
     (set! *xit-status-diff-cache* (box (hash)))
-    (xit-with-doc-focus doc-id
-      (lambda ()
-        (render-status-snapshot! dir snapshot target-line)))))
+    (let ([target-line (unbox target-box)])
+      (set-box! target-box #false)
+      (xit-with-doc-focus doc-id
+        (lambda ()
+          (render-status-snapshot! dir snapshot target-line))))))
 
 (define (status-start-refresh! dir generation doc-id force? target-line callback)
   (set! *xit-status-refresh-busy?* #true)
   (set! *xit-status-refresh-current-callback* callback)
-  (let ([previous (git-cached-graph-snapshot dir)])
+  (let ([previous (git-cached-graph-snapshot dir)]
+        [target-box (box target-line)])
     (spawn-native-thread
       (lambda ()
         (let ([res
@@ -123,21 +132,23 @@
                             (lambda ()
                               (status-apply-partial! generation doc-id dir
                                 partial
-                                target-line))))))))])
+                                target-box))))))))])
           (hx.with-context
             (lambda ()
-              (status-refresh-done! generation doc-id dir target-line res))))))
+              (status-refresh-done! generation doc-id dir target-box res))))))
     void))
 
-(define (status-refresh-done! generation doc-id dir target-line res)
+(define (status-refresh-done! generation doc-id dir target-box res)
   (set! *xit-status-refresh-busy?* #false)
   (if (hash-ref res 'ok)
     (let* ([snapshot (hash-ref res 'snapshot)]
-           [graph (hash-ref snapshot 'graph)])
-      (git-store-graph-snapshot! dir graph)
-      (if (= generation *xit-status-refresh-generation*)
-        (status-apply-snapshot! generation doc-id dir snapshot target-line)
-        (status-apply-preview! doc-id dir snapshot target-line)))
+           [graph (hash-ref snapshot 'graph)]
+           [superseded? (> *xit-status-refresh-completed-generation* generation)])
+      (unless superseded?
+        (git-store-graph-snapshot! dir graph)
+        (if (= generation *xit-status-refresh-generation*)
+          (status-apply-snapshot! generation doc-id dir snapshot target-box)
+          (status-apply-preview! doc-id dir snapshot target-box))))
     (when (= generation *xit-status-refresh-generation*)
       (xit-error (string-append "Git refresh failed: "
                   (or (hash-try-get res 'error) "unknown error")))))
@@ -208,6 +219,8 @@
         (xit-state-set! 'dir repo-root)
         (if (git-buffer-alive?)
           (begin
+            (unless (equal? repo-root *xit-status-rendered-dir*)
+              (set! *xit-status-rendered-dir* #false))
             (editor-switch-action! (xit-state-ref 'doc-id) (Action/Replace))
             (refresh-git-buffer!)
             (xit-set-buffer-language! "xit" "git-commit"))
@@ -227,7 +240,8 @@
                   (xit-set-buffer-language! "xit" "git-commit"))))))))))
 
 (define (current-buffer-target)
-  (if (git-buffer-alive?)
+  (if (and (git-buffer-alive?)
+        (equal? (xit-state-ref 'dir) *xit-status-rendered-dir*))
     (let* ([doc-id (xit-state-ref 'doc-id)]
            [rope (editor->text doc-id)]
            [text (text.rope->string rope)]
@@ -246,7 +260,8 @@
              (cons (car remaining) result))])))
 
 (define (current-selection-line-numbers)
-  (if (git-buffer-alive?)
+  (if (and (git-buffer-alive?)
+        (equal? (xit-state-ref 'dir) *xit-status-rendered-dir*))
     (let* ([doc-id (xit-state-ref 'doc-id)]
            [rope (editor->text doc-id)]
            [len (text.rope-len-chars rope)]
@@ -270,7 +285,8 @@
     '()))
 
 (define (targets-for-lines line-numbers)
-  (if (git-buffer-alive?)
+  (if (and (git-buffer-alive?)
+        (equal? (xit-state-ref 'dir) *xit-status-rendered-dir*))
     (let* ([doc-id (xit-state-ref 'doc-id)]
            [rope (editor->text doc-id)]
            [lines (split-many (text.rope->string rope) "\n")])
