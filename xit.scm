@@ -70,19 +70,21 @@
 ;; Refresh every xit buffer that is currently open, restoring the original
 ;; focus afterwards so background operations do not yank the user away.
 (define (xit-refresh-open-buffers!)
-  (let ([original (with-handler (lambda (_) #false)
-                   (editor->doc-id (editor-focus)))])
-    (when (git-buffer-alive?)
-      (xit-focus-doc! *xit-doc-id*)
-      (refresh-git-buffer!))
-    (when (branch-buffer-alive?)
-      (xit-focus-doc! (xit-state-ref 'branch-doc-id))
-      (refresh-branch-buffer!))
-    (when (graph-buffer-alive?)
-      (xit-focus-doc! (xit-state-ref 'graph-doc-id))
-      (refresh-graph-buffer!))
-    (when (and original (editor-doc-exists? original))
-      (xit-focus-doc! original)))
+  ;; Each refresher runs off the editor thread and applies its own result while
+  ;; preserving focus, so no focus switching is needed here. When both status
+  ;; and graph are open, one repository snapshot feeds both buffers instead of
+  ;; loading the full commit history twice.
+  (cond
+    [(and (git-buffer-alive?)
+       (graph-buffer-alive?)
+       (equal? (xit-state-ref 'dir) (graph-buffer-dir)))
+      (refresh-git-buffer! #false #false #false
+        (lambda (dir snapshot) (apply-graph-snapshot! dir snapshot)))]
+    [else
+      (when (git-buffer-alive?) (refresh-git-buffer!))
+      (when (graph-buffer-alive?) (refresh-graph-buffer!))])
+  (when (branch-buffer-alive?)
+    (refresh-branch-buffer!))
   void)
 
 ;; Silent refresh used by hooks and background events. Only the explicit `r`
@@ -372,7 +374,7 @@
               (if (member path *xit-expanded-paths*)
                 (filter (lambda (p) (not (string=? p path))) *xit-expanded-paths*)
                 (cons path *xit-expanded-paths*)))
-            (refresh-git-buffer! line))]
+            (refresh-git-buffer! line #true))]
         [(eq? type 'commit) (git-diff)]
         [else (xit-info "No file under cursor to fold")]))))
 
@@ -381,7 +383,7 @@
 (define (git-refresh)
   (if (git-buffer-alive?)
     (begin
-      (refresh-git-buffer!)
+      (refresh-git-buffer! #false #false #true)
       (xit-info "Status refreshed"))
     (xit-error "No active git buffer")))
 
@@ -391,7 +393,7 @@
   (if (git-buffer-alive?)
     (begin
       (set! *xit-show-help* (not *xit-show-help*))
-      (refresh-git-buffer!))
+      (refresh-git-buffer! #false #true))
     (xit-error "No active git buffer")))
 
 ;;@doc

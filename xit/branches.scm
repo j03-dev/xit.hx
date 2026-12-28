@@ -72,19 +72,87 @@
   (and *xit-branch-doc-id* (editor-doc-exists? *xit-branch-doc-id*)))
 
 ;; Refresh the branch manager buffer.
+(define *xit-branch-rendered-dir* #false)
+(define *xit-branch-refresh-busy?* #false)
+(define *xit-branch-refresh-pending?* #false)
+(define *xit-branch-refresh-pending-target* #false)
+(define *xit-branch-refresh-active-target* #false)
+(define *xit-branch-refresh-generation* 0)
+
+(define (render-branch-snapshot! doc-id dir head-info branches target-line)
+  (set! *xit-branch-rendered-dir* dir)
+  (set! *xit-branch-refresh-active-target* #false)
+  (xit-with-doc-focus doc-id
+    (lambda ()
+      (let* ([text-buf (format-branch-buffer dir head-info branches
+                        *xit-branch-show-help*)]
+             [lines (split-many text-buf "\n")]
+             [cur-line (or target-line (get-current-line-number))]
+             [safe-line (max 0 (min cur-line (- (length lines) 1)))])
+        (select_all)
+        (replace-selection-with text-buf)
+        (collapse_selection)
+        (helix.goto-line (+ safe-line 1))))))
+
+(define (branch-start-refresh! dir generation doc-id target-line)
+  (set! *xit-branch-refresh-busy?* #true)
+  (set! *xit-branch-refresh-active-target* target-line)
+  (spawn-native-thread
+    (lambda ()
+      (let ([res
+              (with-handler
+                (lambda (err)
+                  (hash 'ok #false 'error (to-string err)))
+                (let* ([branches (git-branch-list dir)]
+                       [head (or (git-branch-head-info branches)
+                              (git-head-info dir))])
+                  (hash 'ok #true 'head head 'branches branches)))])
+        (hx.with-context
+          (lambda ()
+            (branch-refresh-done! generation dir doc-id target-line res))))))
+  void)
+
+(define (branch-refresh-done! generation dir doc-id target-line res)
+  (set! *xit-branch-refresh-busy?* #false)
+  (when (and (= generation *xit-branch-refresh-generation*)
+         (branch-buffer-alive?)
+         (equal? doc-id *xit-branch-doc-id*)
+         (equal? dir (xit-state-ref 'dir)))
+    (if (hash-ref res 'ok)
+      (render-branch-snapshot! doc-id dir
+        (hash-ref res 'head)
+        (hash-ref res 'branches)
+        target-line)
+      (xit-error (string-append "Branch refresh failed: "
+                  (or (hash-try-get res 'error) "unknown error")))))
+  (when *xit-branch-refresh-pending?*
+    (let ([target *xit-branch-refresh-pending-target*]
+          [pending-dir (xit-state-ref 'dir)])
+      (set! *xit-branch-refresh-pending?* #false)
+      (set! *xit-branch-refresh-pending-target* #false)
+      (when (and pending-dir (branch-buffer-alive?))
+        (branch-start-refresh! pending-dir
+          *xit-branch-refresh-generation*
+          *xit-branch-doc-id*
+          target))))
+  void)
+
 (define (refresh-branch-buffer! [target-line #false])
   (when (and (xit-state-ref 'dir) (branch-buffer-alive?))
-    (let* ([head-info (git-head-info (xit-state-ref 'dir))]
-           [branches (git-branch-list (xit-state-ref 'dir))]
-           [text-buf (format-branch-buffer (xit-state-ref 'dir) head-info branches
-                      *xit-branch-show-help*)]
-           [lines (split-many text-buf "\n")]
-           [cur-line (or target-line (get-current-line-number))]
-           [safe-line (max 0 (min cur-line (- (length lines) 1)))])
-      (select_all)
-      (replace-selection-with text-buf)
-      (collapse_selection)
-      (helix.goto-line (+ safe-line 1)))))
+    (set! *xit-branch-refresh-generation*
+      (+ *xit-branch-refresh-generation* 1))
+    (if *xit-branch-refresh-busy?*
+      (begin
+        (set! *xit-branch-refresh-pending?* #true)
+        (set! *xit-branch-refresh-pending-target*
+          (or target-line
+            *xit-branch-refresh-pending-target*
+            *xit-branch-refresh-active-target*)))
+      (branch-start-refresh! (xit-state-ref 'dir)
+        *xit-branch-refresh-generation*
+        *xit-branch-doc-id*
+        target-line)))
+  void)
 
 ;; Open or focus the branch manager buffer.
 (define (open-branch-buffer-for-dir dir)
@@ -96,6 +164,8 @@
         (xit-state-set! 'dir repo-root)
         (if (branch-buffer-alive?)
           (begin
+            (unless (equal? repo-root *xit-branch-rendered-dir*)
+              (set! *xit-branch-rendered-dir* #false))
             (xit-focus-doc! *xit-branch-doc-id*)
             (refresh-branch-buffer!))
           (begin
@@ -120,12 +190,14 @@
                    (hash-ref (git-head-info (xit-state-ref 'dir)) 'branch)
                    "HEAD")])
     (if (branch-buffer-alive?)
-      (let* ([rope (editor->text *xit-branch-doc-id*)]
-             [text (text.rope->string rope)]
-             [lines (split-many text "\n")]
-             [line (xit-line-at lines (get-current-line-number))]
-             [name (parse-branch-line line)])
-        (or name fallback))
+      (if (equal? (xit-state-ref 'dir) *xit-branch-rendered-dir*)
+        (let* ([rope (editor->text *xit-branch-doc-id*)]
+               [text (text.rope->string rope)]
+               [lines (split-many text "\n")]
+               [line (xit-line-at lines (get-current-line-number))]
+               [name (parse-branch-line line)])
+          (or name fallback))
+        #false)
       fallback)))
 
 ;; Run a blocking remote operation off the editor thread. `git-remote-async!`
@@ -228,7 +300,10 @@
   (unless (xit-state-ref 'dir)
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (when (xit-state-ref 'dir)
-    (git-branches-checkout-name! (current-branch-buffer-name)))
+    (let ([name (current-branch-buffer-name)])
+      (if name
+        (git-branches-checkout-name! name)
+        (xit-error "Branch list is still loading"))))
   void)
 
 (define (git-branches-create-named! name start track?)
@@ -583,17 +658,19 @@
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (when (xit-state-ref 'dir)
     (let ([name (current-branch-buffer-name)])
-      (xit-modal-confirm!
-        " Delete branch "
-        (string-append "Delete branch " name "?")
-        (lambda (confirmed?)
-          (when confirmed?
-            (let ([res (git-branch-delete! (xit-state-ref 'dir) name)])
-              (if (hash-ref res 'success)
-                (begin
-                  (xit-info (hash-ref res 'message))
-                  (xit-state-call 'refresh-open-buffers))
-                (xit-error (hash-ref res 'message)))))))))
+      (if (not name)
+        (xit-error "Branch list is still loading")
+        (xit-modal-confirm!
+          " Delete branch "
+          (string-append "Delete branch " name "?")
+          (lambda (confirmed?)
+            (when confirmed?
+              (let ([res (git-branch-delete! (xit-state-ref 'dir) name)])
+                (if (hash-ref res 'success)
+                  (begin
+                    (xit-info (hash-ref res 'message))
+                    (xit-state-call 'refresh-open-buffers))
+                  (xit-error (hash-ref res 'message))))))))))
   void)
 
 ;;@doc
@@ -604,6 +681,8 @@
   (when (xit-state-ref 'dir)
     (let ([name (current-branch-buffer-name)])
       (cond
+        [(not name)
+          (xit-error "Branch list is still loading")]
         [(not (git-local-branch? (xit-state-ref 'dir) name))
           (xit-error "Cannot rename a remote branch here")]
         [else
@@ -631,24 +710,28 @@
   (when (xit-state-ref 'dir)
     (let* ([name (current-branch-buffer-name)]
            [current (hash-ref (git-head-info (xit-state-ref 'dir)) 'branch)])
-      (if (string=? name current)
-        (xit-error "Cannot merge a branch into itself")
-        (xit-modal-confirm! " Merge "
-          (string-append "Merge branch '" name "' into '" current "'?")
-          (lambda (confirmed?)
-            (when confirmed?
-              (let ([res (git-branch-merge! (xit-state-ref 'dir) name)])
-                (cond
-                  [(not (hash-ref res 'success))
-                    (xit-error (hash-ref res 'message))]
-                  [(hash-ref res 'conflicts)
-                    (xit-error (hash-ref res 'message))
-                    (xit-state-call 'refresh-open-buffers)
-                    (xit-reload-all!)]
-                  [else
-                    (xit-info (hash-ref res 'message))
-                    (xit-state-call 'refresh-open-buffers)
-                    (xit-reload-all!)]))))))))
+      (cond
+        [(not name)
+          (xit-error "Branch list is still loading")]
+        [(string=? name current)
+          (xit-error "Cannot merge a branch into itself")]
+        [else
+          (xit-modal-confirm! " Merge "
+            (string-append "Merge branch '" name "' into '" current "'?")
+            (lambda (confirmed?)
+              (when confirmed?
+                (let ([res (git-branch-merge! (xit-state-ref 'dir) name)])
+                  (cond
+                    [(not (hash-ref res 'success))
+                      (xit-error (hash-ref res 'message))]
+                    [(hash-ref res 'conflicts)
+                      (xit-error (hash-ref res 'message))
+                      (xit-state-call 'refresh-open-buffers)
+                      (xit-reload-all!)]
+                    [else
+                      (xit-info (hash-ref res 'message))
+                      (xit-state-call 'refresh-open-buffers)
+                      (xit-reload-all!)])))))])))
   void)
 
 ;;@doc
@@ -658,13 +741,15 @@
     (xit-state-set! 'dir (git-repo-root (get-helix-cwd))))
   (when (xit-state-ref 'dir)
     (let* ([current (hash-ref (git-head-info (xit-state-ref 'dir)) 'branch)]
-           [selected (current-branch-buffer-name)]
-           [diff-text (git-branch-diff (xit-state-ref 'dir) current selected)])
-      (if (string=? selected current)
-        (xit-info "Already on the selected branch")
-        (if (string=? (trim diff-text) "")
-          (xit-info "No differences between these branches")
-          (xit-show-diff! diff-text)))))
+           [selected (current-branch-buffer-name)])
+      (if (not selected)
+        (xit-error "Branch list is still loading")
+        (let ([diff-text (git-branch-diff (xit-state-ref 'dir) current selected)])
+          (if (string=? selected current)
+            (xit-info "Already on the selected branch")
+            (if (string=? (trim diff-text) "")
+              (xit-info "No differences between these branches")
+              (xit-show-diff! diff-text)))))))
   void)
 
 ;;@doc

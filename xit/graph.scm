@@ -13,7 +13,9 @@
 (require "xit/xit-core.scm")
 
 (provide graph-buffer-alive?
+  graph-buffer-dir
   refresh-graph-buffer!
+  apply-graph-snapshot!
   open-graph-buffer-for-dir
   current-selected-commit
   current-selected-commit-dir
@@ -25,6 +27,10 @@
 
 (define *xit-graph-doc-id* #false)
 (define *xit-graph-dir* #false)
+(define *xit-graph-rendered-dir* #false)
+
+(define (graph-buffer-dir)
+  *xit-graph-dir*)
 
 (xit-state-bind! 'graph-doc-id
   (lambda () *xit-graph-doc-id*)
@@ -33,18 +39,159 @@
 (define (graph-buffer-alive?)
   (and *xit-graph-doc-id* (editor-doc-exists? *xit-graph-doc-id*)))
 
-(define (refresh-graph-buffer! [target-line #false])
+(define *xit-graph-refresh-busy?* #false)
+(define *xit-graph-refresh-pending?* #false)
+(define *xit-graph-refresh-pending-force?* #false)
+(define *xit-graph-refresh-pending-target* #false)
+(define *xit-graph-refresh-generation* 0)
+(define *xit-graph-refresh-completed-generation* -1)
+
+(define (render-graph-snapshot! dir doc-id head graph target-line [loading? #false])
+  (set! *xit-graph-rendered-dir* dir)
+  (xit-with-doc-focus doc-id
+    (lambda ()
+      (let* ([text-buf (format-graph-buffer head (hash-ref graph 'commits)
+                        (hash-ref graph 'lines)
+                        loading?)]
+             [lines (split-many text-buf "\n")]
+             [cur-line (or target-line (get-current-line-number))]
+             [safe-line (max 0 (min cur-line (- (length lines) 1)))])
+        (select_all)
+        (replace-selection-with text-buf)
+        (collapse_selection)
+        (helix.goto-line (+ safe-line 1))))))
+
+;; Paint the graph chrome (and the previous graph when available) before the
+;; full history query finishes.
+(define (graph-apply-partial! generation dir doc-id head graph target-box)
+  (when (and (= generation *xit-graph-refresh-generation*)
+         (not (= generation *xit-graph-refresh-completed-generation*))
+         (graph-buffer-alive?)
+         (equal? doc-id *xit-graph-doc-id*)
+         (equal? dir *xit-graph-dir*))
+    (let ([target-line (unbox target-box)])
+      (set-box! target-box #false)
+      (render-graph-snapshot! dir doc-id head graph target-line #true))))
+
+(define (graph-start-refresh! dir generation doc-id force? target-line)
+  (set! *xit-graph-refresh-busy?* #true)
+  (let ([previous (git-cached-graph-snapshot dir)]
+        [target-box (box target-line)])
+    (spawn-native-thread
+      (lambda ()
+        (let ([res
+                (with-handler
+                  (lambda (err)
+                    (hash 'ok #false 'error (to-string err)))
+                  (let* ([head (git-head-info dir)]
+                         [fingerprint (git-refs-fingerprint dir)]
+                         [reuse? (and (not force?)
+                                  previous
+                                  (string? (hash-try-get previous 'fingerprint))
+                                  (string=? fingerprint
+                                    (hash-ref previous 'fingerprint)))]
+                         [partial-graph
+                           (if reuse?
+                             #false
+                             (or previous
+                               (hash 'fingerprint fingerprint
+                                 'commits
+                                 '()
+                                 'lines
+                                 '()
+                                 'index
+                                 (hash))))])
+                    (unless reuse?
+                      (with-handler
+                        (lambda (_) void)
+                        (hx.with-context
+                          (lambda ()
+                            (graph-apply-partial! generation dir doc-id head
+                              partial-graph
+                              target-box)))))
+                    (hash 'ok #true
+                      'head
+                      head
+                      'graph
+                      (git-graph-snapshot dir previous force?
+                        fingerprint))))])
+          (hx.with-context
+            (lambda ()
+              (graph-refresh-done! generation dir doc-id target-box res))))))
+    void))
+
+(define (graph-refresh-done! generation dir doc-id target-box res)
+  (set! *xit-graph-refresh-busy?* #false)
+  (if (hash-ref res 'ok)
+    (let* ([graph (hash-ref res 'graph)]
+           [current? (= generation *xit-graph-refresh-generation*)]
+           [superseded? (> *xit-graph-refresh-completed-generation* generation)])
+      (unless superseded?
+        (git-store-graph-snapshot! dir graph)
+        (when (and (graph-buffer-alive?)
+               (equal? doc-id *xit-graph-doc-id*)
+               (equal? dir *xit-graph-dir*))
+          ;; A superseded result still paints as a preview so the full history
+          ;; work is not discarded when another refresh was queued meanwhile.
+          (when current?
+            (set! *xit-graph-refresh-completed-generation* generation))
+          (let ([target-line (unbox target-box)])
+            (set-box! target-box #false)
+            (render-graph-snapshot! dir doc-id (hash-ref res 'head) graph
+              target-line)))))
+    (when (= generation *xit-graph-refresh-generation*)
+      (xit-error (string-append "Graph refresh failed: "
+                  (or (hash-try-get res 'error) "unknown error")))))
+  (when *xit-graph-refresh-pending?*
+    (let ([force? *xit-graph-refresh-pending-force?*]
+          [target *xit-graph-refresh-pending-target*])
+      (set! *xit-graph-refresh-pending?* #false)
+      (set! *xit-graph-refresh-pending-force?* #false)
+      (set! *xit-graph-refresh-pending-target* #false)
+      (when (and (graph-buffer-alive?) *xit-graph-dir*)
+        (graph-start-refresh! *xit-graph-dir* *xit-graph-refresh-generation*
+          *xit-graph-doc-id*
+          force?
+          target))))
+  void)
+
+;; Refresh the graph off the editor thread, coalescing overlapping requests.
+(define (refresh-graph-buffer! [target-line #false] [force? #false])
   (when (and *xit-graph-dir* (graph-buffer-alive?))
-    (let* ([head-info (git-head-info *xit-graph-dir*)]
-           [commits (git-recent-commits *xit-graph-dir*)]
-           [text-buf (format-graph-buffer head-info commits)]
-           [lines (split-many text-buf "\n")]
-           [cur-line (or target-line (get-current-line-number))]
-           [safe-line (max 0 (min cur-line (- (length lines) 1)))])
-      (select_all)
-      (replace-selection-with text-buf)
-      (collapse_selection)
-      (helix.goto-line (+ safe-line 1))))
+    (set! *xit-graph-refresh-generation*
+      (+ *xit-graph-refresh-generation* 1))
+    (if *xit-graph-refresh-busy?*
+      (begin
+        (set! *xit-graph-refresh-pending?* #true)
+        (set! *xit-graph-refresh-pending-force?*
+          (or *xit-graph-refresh-pending-force?* force?))
+        (set! *xit-graph-refresh-pending-target* target-line))
+      (graph-start-refresh! *xit-graph-dir*
+        *xit-graph-refresh-generation*
+        *xit-graph-doc-id*
+        force?
+        target-line)))
+  void)
+
+;; Apply a graph snapshot that the status refresher already built. This avoids
+;; two concurrent full-history queries when both buffers refresh together.
+(define (apply-graph-snapshot! dir snapshot)
+  (when (and *xit-graph-dir*
+         (graph-buffer-alive?)
+         (equal? dir *xit-graph-dir*)
+         (equal? dir (hash-ref snapshot 'dir)))
+    (set! *xit-graph-refresh-generation*
+      (+ *xit-graph-refresh-generation* 1))
+    (set! *xit-graph-refresh-completed-generation*
+      *xit-graph-refresh-generation*)
+    (set! *xit-graph-refresh-pending?* #false)
+    (set! *xit-graph-refresh-pending-force?* #false)
+    (set! *xit-graph-refresh-pending-target* #false)
+    (git-store-graph-snapshot! dir (hash-ref snapshot 'graph))
+    (render-graph-snapshot! dir *xit-graph-doc-id*
+      (hash-ref snapshot 'head)
+      (hash-ref snapshot 'graph)
+      #false))
   void)
 
 (define (open-graph-buffer-for-dir dir)
@@ -57,6 +204,8 @@
         (xit-state-set! 'dir repo-root)
         (if (graph-buffer-alive?)
           (begin
+            (unless (equal? repo-root *xit-graph-rendered-dir*)
+              (set! *xit-graph-rendered-dir* #false))
             (xit-focus-doc! *xit-graph-doc-id*)
             (refresh-graph-buffer!))
           (begin
@@ -75,9 +224,21 @@
                   (refresh-graph-buffer! 4)
                   (xit-set-buffer-language! "xit" "git-commit"))))))))))
 
+(define (cached-commit-by-short-hash dir short-hash)
+  (let ([graph (git-cached-graph-snapshot dir)])
+    (if graph
+      (hash-try-get (hash-ref graph 'index) short-hash)
+      (let loop ([commits (git-recent-commits dir)])
+        (cond
+          [(null? commits) #false]
+          [(string=? short-hash (hash-ref (car commits) 'hash)) (car commits)]
+          [else (loop (cdr commits))])))))
+
 ;; Find the commit under the cursor in *git-graph*.
 (define (current-graph-buffer-commit)
-  (if (and *xit-graph-dir* (graph-buffer-alive?))
+  (if (and *xit-graph-dir*
+        (equal? *xit-graph-dir* *xit-graph-rendered-dir*)
+        (graph-buffer-alive?))
     (let* ([rope (editor->text *xit-graph-doc-id*)]
            [lines (split-many (text.rope->string rope) "\n")]
            [line (xit-line-at lines (get-current-line-number))]
@@ -89,21 +250,13 @@
                    (substring line 0 i)]
                  [else (loop (+ i 1))]))])
       (if short-hash
-        (let loop ([commits (git-recent-commits *xit-graph-dir*)])
-          (cond
-            [(null? commits) #false]
-            [(string=? short-hash (hash-ref (car commits) 'hash)) (car commits)]
-            [else (loop (cdr commits))]))
+        (cached-commit-by-short-hash *xit-graph-dir* short-hash)
         #false))
     #false))
 
 (define (commit-by-short-hash short-hash)
   (if (and (xit-state-ref 'dir) short-hash)
-    (let loop ([commits (git-recent-commits (xit-state-ref 'dir))])
-      (cond
-        [(null? commits) #false]
-        [(string=? short-hash (hash-ref (car commits) 'hash)) (car commits)]
-        [else (loop (cdr commits))]))
+    (cached-commit-by-short-hash (xit-state-ref 'dir) short-hash)
     #false))
 
 (define (current-status-buffer-commit)
@@ -152,7 +305,7 @@
 (define (git-graph-refresh)
   (if (graph-buffer-alive?)
     (begin
-      (refresh-graph-buffer!)
+      (refresh-graph-buffer! #false #true)
       (xit-info "Graph refreshed"))
     (xit-error "No active graph buffer"))
   void)
@@ -207,5 +360,6 @@
     (xit-focus-doc! *xit-graph-doc-id*)
     (helix.buffer-close!)
     (set! *xit-graph-doc-id* #false)
-    (set! *xit-graph-dir* #false))
+    (set! *xit-graph-dir* #false)
+    (set! *xit-graph-rendered-dir* #false))
   void)
