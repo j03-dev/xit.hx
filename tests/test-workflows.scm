@@ -595,6 +595,8 @@
           (xit-test-equal! (hash-ref snapshot 'entries)
             (hash-ref (car partials) 'entries)
             "partial snapshot already carries status entries")
+          (xit-test-assert! (hash-ref (car partials) 'graph-loading?)
+            "partial snapshot marks the commit graph as loading")
           (git-repo-snapshot repo snap-one #false
             (lambda (partial)
               (set! reuse-partials (cons partial reuse-partials))))
@@ -675,7 +677,24 @@
                     (hash-ref snapshot 'merge-info)
                     (box (hash)))])
       (xit-test-contains! buffer "CUSTOM GRAPH LINE"
-        "status renderer accepts pre-rendered graph lines"))
+        "status renderer accepts pre-rendered graph lines")
+      (let ([loading-status
+              (format-status-buffer repo (hash-ref snapshot 'head)
+                (hash-ref snapshot 'entries)
+                '()
+                #false
+                (list)
+                '()
+                (hash-ref snapshot 'merge-info)
+                (box (hash))
+                #true)]
+            [loading-graph (format-graph-buffer (hash-ref snapshot 'head) '()
+                            '()
+                            #true)])
+        (xit-test-contains! loading-status "Commit Graph (loading...)"
+          "partial status render shows a loading commit graph")
+        (xit-test-contains! loading-graph "Loading commit graph..."
+          "partial graph render shows a loading placeholder")))
     (xit-test-assert! (hash-ref (git-stage-all! repo) 'success)
       "stage change for combined commit preview")
     (xit-test-contains! (git-staged-diff repo) "+second change"

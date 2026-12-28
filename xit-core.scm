@@ -1360,7 +1360,9 @@
               'graph-lines
               (hash-ref graph 'lines)
               'merge-info
-              merge)))))
+              merge
+              'graph-loading?
+              #true)))))
     (let ([graph (if reuse?
                   previous-graph
                   (make-graph-snapshot fingerprint (git-recent-commits dir)))])
@@ -1946,7 +1948,8 @@
          [expanded-paths '()]
          [graph-lines #false]
          [merge-info #false]
-         [diff-cache #false])
+         [diff-cache #false]
+         [graph-loading? #false])
   (let* ([unmerged (hash-ref entries 'unmerged)]
          [unstaged (hash-ref entries 'unstaged)]
          [staged (hash-ref entries 'staged)]
@@ -2055,10 +2058,14 @@
       (emit! ""))
 
     ;; Full commit graph
-    (when (not (null? recent-commits))
-      (emit! (string-append "Commit Graph (" (number->string (length recent-commits)) ")"))
-      (for-each emit! rendered-graph-lines)
-      (emit! ""))
+    (cond
+      [(not (null? recent-commits))
+        (emit! (string-append "Commit Graph (" (number->string (length recent-commits)) ")"))
+        (for-each emit! rendered-graph-lines)
+        (emit! "")]
+      [graph-loading?
+        (emit! "Commit Graph (loading...)")
+        (emit! "")])
 
     (string-join (reverse out-lines) "\n")))
 
@@ -2125,7 +2132,8 @@
     (string-join (reverse out-lines) "\n")))
 
 ;; Render the full branch graph buffer.
-(define (format-graph-buffer head-info commits [graph-lines #false])
+(define (format-graph-buffer head-info commits [graph-lines #false]
+         [loading? #false])
   (let ([out-lines '()])
     (define (emit! line)
       (set! out-lines (cons line out-lines)))
@@ -2133,8 +2141,10 @@
     (emit! "Keys:    [r] refresh  [R] reword full commit message  [D] drop commit  [q] close")
     (emit! "")
     (emit! "Branch Graph")
-    (for-each emit!
-      (if graph-lines graph-lines (commits-display-lines commits)))
+    (if (and loading? (null? commits))
+      (emit! "Loading commit graph...")
+      (for-each emit!
+        (if graph-lines graph-lines (commits-display-lines commits))))
     (string-join (reverse out-lines) "\n")))
 
 ;; Branch name from a rendered branch line. Git branch names contain no spaces.

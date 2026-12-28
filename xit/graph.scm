@@ -41,11 +41,12 @@
 (define *xit-graph-refresh-generation* 0)
 (define *xit-graph-refresh-completed-generation* -1)
 
-(define (render-graph-snapshot! doc-id head graph target-line)
+(define (render-graph-snapshot! doc-id head graph target-line [loading? #false])
   (xit-with-doc-focus doc-id
     (lambda ()
       (let* ([text-buf (format-graph-buffer head (hash-ref graph 'commits)
-                        (hash-ref graph 'lines))]
+                        (hash-ref graph 'lines)
+                        loading?)]
              [lines (split-many text-buf "\n")]
              [cur-line (or target-line (get-current-line-number))]
              [safe-line (max 0 (min cur-line (- (length lines) 1)))])
@@ -62,7 +63,7 @@
          (graph-buffer-alive?)
          (equal? doc-id *xit-graph-doc-id*)
          (equal? dir *xit-graph-dir*))
-    (render-graph-snapshot! doc-id head graph target-line)))
+    (render-graph-snapshot! doc-id head graph target-line #true)))
 
 (define (graph-start-refresh! dir generation doc-id force? target-line)
   (set! *xit-graph-refresh-busy?* #true)
@@ -111,15 +112,21 @@
 
 (define (graph-refresh-done! generation dir doc-id target-line res)
   (set! *xit-graph-refresh-busy?* #false)
-  (when (and (= generation *xit-graph-refresh-generation*)
-         (hash-ref res 'ok))
-    (set! *xit-graph-refresh-completed-generation* generation)
-    (let ([graph (hash-ref res 'graph)])
+  (if (hash-ref res 'ok)
+    (let ([graph (hash-ref res 'graph)]
+          [current? (= generation *xit-graph-refresh-generation*)])
       (git-store-graph-snapshot! dir graph)
       (when (and (graph-buffer-alive?)
              (equal? doc-id *xit-graph-doc-id*)
              (equal? dir *xit-graph-dir*))
-        (render-graph-snapshot! doc-id (hash-ref res 'head) graph target-line))))
+        ;; A superseded result still paints as a preview so the full history
+        ;; work is not discarded when another refresh was queued meanwhile.
+        (when current?
+          (set! *xit-graph-refresh-completed-generation* generation))
+        (render-graph-snapshot! doc-id (hash-ref res 'head) graph target-line)))
+    (when (= generation *xit-graph-refresh-generation*)
+      (xit-error (string-append "Graph refresh failed: "
+                  (or (hash-try-get res 'error) "unknown error")))))
   (when *xit-graph-refresh-pending?*
     (let ([force? *xit-graph-refresh-pending-force?*]
           [target *xit-graph-refresh-pending-target*])

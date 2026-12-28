@@ -41,7 +41,8 @@
                     (xit-state-ref 'expanded-paths)
                     graph-lines
                     merge-info
-                    *xit-status-diff-cache*)]
+                    *xit-status-diff-cache*
+                    (hash-try-get snapshot 'graph-loading?))]
          [lines (split-many text-buf "\n")]
          [cur-line (or target-line (get-current-line-number))]
          [safe-line (max 0 (min cur-line (- (length lines) 1)))])
@@ -90,6 +91,18 @@
         (set! *xit-status-refresh-current-callback* #false)
         (callback dir snapshot)))))
 
+;; Render a superseded refresh result so a focus/refresh event during the
+;; first load does not throw away an already-finished full graph.
+(define (status-apply-preview! doc-id dir snapshot target-line)
+  (when (and (git-buffer-alive?)
+         (equal? doc-id (xit-state-ref 'doc-id))
+         (string=? dir (xit-state-ref 'dir)))
+    (set! *xit-status-snapshot* snapshot)
+    (set! *xit-status-diff-cache* (box (hash)))
+    (xit-with-doc-focus doc-id
+      (lambda ()
+        (render-status-snapshot! dir snapshot target-line)))))
+
 (define (status-start-refresh! dir generation doc-id force? target-line callback)
   (set! *xit-status-refresh-busy?* #true)
   (set! *xit-status-refresh-current-callback* callback)
@@ -118,12 +131,16 @@
 
 (define (status-refresh-done! generation doc-id dir target-line res)
   (set! *xit-status-refresh-busy?* #false)
-  (when (and (= generation *xit-status-refresh-generation*)
-         (hash-ref res 'ok))
+  (if (hash-ref res 'ok)
     (let* ([snapshot (hash-ref res 'snapshot)]
            [graph (hash-ref snapshot 'graph)])
       (git-store-graph-snapshot! dir graph)
-      (status-apply-snapshot! generation doc-id dir snapshot target-line)))
+      (if (= generation *xit-status-refresh-generation*)
+        (status-apply-snapshot! generation doc-id dir snapshot target-line)
+        (status-apply-preview! doc-id dir snapshot target-line)))
+    (when (= generation *xit-status-refresh-generation*)
+      (xit-error (string-append "Git refresh failed: "
+                  (or (hash-try-get res 'error) "unknown error")))))
   (let ([pending-callback (or *xit-status-refresh-pending-callback*
                            *xit-status-refresh-current-callback*)])
     (set! *xit-status-refresh-current-callback* #false)
