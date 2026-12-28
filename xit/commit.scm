@@ -55,7 +55,7 @@
 
 ;; Open the commit buffer as a real file so Helix :w works like git commit.
 (define (open-commit-buffer! amend? [reword-hash #false] [reword-message #false]
-         [repo-dir #false])
+         [repo-dir #false] [preloaded-status #false])
   (set! *xit-commit-amend?* amend?)
   (set! *xit-commit-reword?* (and reword-hash #true))
   (set! *xit-commit-reword-hash* reword-hash)
@@ -69,21 +69,9 @@
                (let ([res (git-exec dir '("log" "-1" "--pretty=%B"))])
                  (if (hash-ref res 'ok) (trim (hash-ref res 'stdout)) ""))]
              [else ""])]
-         [st (git-status-entries dir)]
+         [st (or preloaded-status (git-status-entries dir))]
          [staged (hash-ref st 'staged)]
-         [staged-diff
-           (trim
-             (string-join
-               (filter (lambda (text) (not (string=? (trim text) "")))
-                 (map (lambda (item)
-                       (normalize-diff-text
-                         (git-diff-target dir
-                           (hash 'type 'entry 'section 'staged
-                             'path
-                             (extract-entry-path
-                               (string-append "  " (car item) "  " (cdr item)))))))
-                   staged))
-               "\n"))]
+         [staged-diff (trim (git-staged-diff dir))]
          [template
            (if *xit-commit-reword?*
              prev-msg
@@ -138,7 +126,7 @@
            [staged (hash-ref st 'staged)])
       (if (null? staged)
         (xit-error "No changes staged. Press 's' to stage files, or 'S' to stage all.")
-        (open-commit-buffer! #false)))))
+        (open-commit-buffer! #false #false #false (xit-state-ref 'dir) st)))))
 
 ;;@doc
 ;; Amend the previous commit

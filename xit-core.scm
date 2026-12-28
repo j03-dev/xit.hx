@@ -17,6 +17,12 @@
   git-head-info
   git-status-entries
   git-recent-commits
+  git-refs-fingerprint
+  git-graph-snapshot
+  git-cached-graph-snapshot
+  git-store-graph-snapshot!
+  git-repo-snapshot
+  git-merge-info
   format-status-buffer
   parse-line-target
   git-stage-target!
@@ -29,6 +35,7 @@
   git-unstage-all!
   git-commit!
   git-diff-target
+  git-staged-diff
   normalize-diff-line
   normalize-diff-text
   git-push-args
@@ -38,6 +45,7 @@
   git-tag-list
   git-tag-checkout!
   git-branch-list
+  git-branch-head-info
   git-remote-branch-sources
   git-local-branch?
   git-branch-create!
@@ -473,22 +481,79 @@
             acc))))))
 
 (define (git-recent-commits dir [count #false])
-  (if (git-has-commits? dir)
-    (let* ([fs (string (integer->char 31))]
-           [fmt (string-append "%H" fs "%h" fs "%an" fs "%P" fs "%s" fs "%d")]
-           [args (append
-                  (list "log" "--branches" "--tags" "--decorate"
-                    "--decorate-refs=refs/heads"
-                    "--decorate-refs=refs/tags")
-                  (if count
-                    (list (string-append "-n" (number->string count)))
-                    '())
-                  (list (string-append "--format=" fmt)))]
-           [res (git-exec dir args)])
-      (if (hash-ref res 'ok)
-        (parse-commit-log (hash-ref res 'stdout) fs)
-        '()))
-    '()))
+  (let* ([fs (string (integer->char 31))]
+         [fmt (string-append "%H" fs "%h" fs "%an" fs "%P" fs "%s" fs "%d")]
+         [args (append
+                (list "log" "--branches" "--tags" "--decorate"
+                  "--decorate-refs=refs/heads"
+                  "--decorate-refs=refs/tags")
+                (if count
+                  (list (string-append "-n" (number->string count)))
+                  '())
+                (list (string-append "--format=" fmt)))]
+         [res (git-exec dir args)])
+    (if (hash-ref res 'ok)
+      (parse-commit-log (hash-ref res 'stdout) fs)
+      '())))
+
+;; Cheap fingerprint of exactly the refs that feed the graph (`git log
+;; --branches --tags`). Reuse the cached commit list and rendered graph when it
+;; has not changed instead of re-running the whole history query.
+(define (git-refs-fingerprint dir)
+  (let* ([fs (string (integer->char 31))]
+         [fmt (string-append "%(refname)" fs "%(objectname)")]
+         [res (git-exec dir
+                (list "for-each-ref" (string-append "--format=" fmt)
+                  "refs/heads" "refs/tags"))])
+    (if (hash-ref res 'ok)
+      (hash-ref res 'stdout)
+      "")))
+
+(define (commit-index-by-short-hash commits)
+  ;; Older entries are inserted first so the newest matching commit wins,
+  ;; matching the previous linear scan order.
+  (let loop ([remaining (reverse commits)] [index (hash)])
+    (if (null? remaining)
+      index
+      (let ([commit (car remaining)])
+        (loop (cdr remaining)
+          (hash-insert index (hash-ref commit 'hash) commit))))))
+
+(define (make-graph-snapshot fingerprint commits)
+  (hash 'fingerprint fingerprint
+    'commits commits
+    'lines (commits-display-lines commits)
+    'index (commit-index-by-short-hash commits)))
+
+;; Build a graph snapshot, reusing PREVIOUS when the refs fingerprint matches.
+;; Callers that already ran `git-refs-fingerprint` can pass it as FINGERPRINT.
+(define (git-graph-snapshot dir [previous #false] [force? #false]
+         [fingerprint #false])
+  (let* ([fp (or fingerprint (git-refs-fingerprint dir))]
+         [reuse? (and (not force?)
+                   previous
+                   (string=? fp (hash-ref previous 'fingerprint)))])
+    (if reuse?
+      previous
+      (make-graph-snapshot fp (git-recent-commits dir)))))
+
+(define (empty-graph-snapshot fingerprint)
+  (hash 'fingerprint fingerprint
+    'commits '()
+    'lines '()
+    'index (hash)))
+
+;; The cache is read before spawning a worker and updated only on the Helix
+;; thread after the result comes back.
+(define *git-graph-snapshot-cache* (box (hash)))
+
+(define (git-cached-graph-snapshot dir)
+  (hash-try-get (unbox *git-graph-snapshot-cache*) dir))
+
+(define (git-store-graph-snapshot! dir snapshot)
+  (set-box! *git-graph-snapshot-cache*
+    (hash-insert (unbox *git-graph-snapshot-cache*) dir snapshot))
+  snapshot)
 
 ;; Rendered commit rows start with their hash.
 (define (commit-line? line)
@@ -589,27 +654,42 @@
          [to-hash (if (null? parents)
                    empty-commit-hash
                    (car parents))]
-         [new-pipes '()]
-         [taken '()]
-         [traversed '()]
-         [traversed-cont '()])
+         ;; Position sets are small integer flags. A vector avoids repeatedly
+         ;; walking lists with `member` for every lane on every commit.
+         [width (+ (max 0 max-pos)
+                  (* 2 (+ (length current) (length parents)))
+                  16)]
+         [taken (make-vector width #false)]
+         [traversed (make-vector width #false)]
+         [traversed-cont (make-vector width #false)]
+         [new-pipes '()])
+
+    (define (has-in? table p)
+      (and (>= p 0) (< p (vector-length table)) (vector-ref table p)))
+
+    (define (mark! table p)
+      (when (and (>= p 0) (< p (vector-length table)))
+        (vector-set! table p #true)))
+
+    (define (add-new! pipe)
+      (set! new-pipes (cons pipe new-pipes)))
 
     (define (traverse! from to)
       (let ([left (min from to)]
             [right (max from to)])
         (let loop ([i left])
           (when (<= i right)
-            (set! traversed (add-pos traversed i))
+            (mark! traversed i)
             (loop (+ i 1))))
-        (set! taken (add-pos taken to))))
+        (mark! taken to)))
 
     (define (next-available-continuing)
       (let loop ([i 0])
-        (if (has-pos? traversed i) (loop (+ i 1)) i)))
+        (if (has-in? traversed i) (loop (+ i 1)) i)))
 
     (define (next-available-new)
       (let loop ([i 0])
-        (if (or (has-pos? taken i) (has-pos? traversed-cont i))
+        (if (or (has-in? taken i) (has-in? traversed-cont i))
           (loop (+ i 1))
           i)))
 
@@ -617,31 +697,28 @@
       (lambda (p)
         (when (not (same-hash? (pipe-to-hash p)
                     (hash-ref commit 'full)))
-          (set! traversed-cont (add-pos traversed-cont (pipe-to-pos p)))))
+          (mark! traversed-cont (pipe-to-pos p))))
       current)
 
-    (set! new-pipes
-      (list (make-pipe pos pos (hash-ref commit 'full) to-hash 'starts)))
+    (add-new! (make-pipe pos pos (hash-ref commit 'full) to-hash 'starts))
 
     (for-each
       (lambda (p)
         (cond
           [(same-hash? (pipe-to-hash p) (hash-ref commit 'full))
-            (set! new-pipes
-              (append new-pipes
-                (list (make-pipe (pipe-to-pos p) pos
-                       (pipe-from-hash p)
-                       (pipe-to-hash p)
-                       'terminates))))
+            (add-new!
+              (make-pipe (pipe-to-pos p) pos
+                (pipe-from-hash p)
+                (pipe-to-hash p)
+                'terminates))
             (traverse! (pipe-to-pos p) pos)]
           [(< (pipe-to-pos p) pos)
             (let ([available (next-available-continuing)])
-              (set! new-pipes
-                (append new-pipes
-                  (list (make-pipe (pipe-to-pos p) available
-                         (pipe-from-hash p)
-                         (pipe-to-hash p)
-                         'continues))))
+              (add-new!
+                (make-pipe (pipe-to-pos p) available
+                  (pipe-from-hash p)
+                  (pipe-to-hash p)
+                  'continues))
               (traverse! (pipe-to-pos p) available))]))
       current)
 
@@ -649,13 +726,12 @@
       (for-each
         (lambda (parent)
           (let ([available (next-available-new)])
-            (set! new-pipes
-              (append new-pipes
-                (list (make-pipe pos available
-                       (hash-ref commit 'full)
-                       parent
-                       'starts))))
-            (set! taken (add-pos taken available))))
+            (add-new!
+              (make-pipe pos available
+                (hash-ref commit 'full)
+                parent
+                'starts))
+            (mark! taken available)))
         (cdr parents)))
 
     (for-each
@@ -666,21 +742,20 @@
           (let ([last (pipe-to-pos p)])
             (let loop ([i (pipe-to-pos p)])
               (when (> i pos)
-                (if (or (has-pos? taken i) (has-pos? traversed i))
+                (if (or (has-in? taken i) (has-in? traversed i))
                   #false
                   (begin
                     (set! last i)
                     (loop (- i 1))))))
-            (set! new-pipes
-              (append new-pipes
-                (list (make-pipe (pipe-to-pos p) last
-                       (pipe-from-hash p)
-                       (pipe-to-hash p)
-                       'continues))))
+            (add-new!
+              (make-pipe (pipe-to-pos p) last
+                (pipe-from-hash p)
+                (pipe-to-hash p)
+                'continues))
             (traverse! (pipe-to-pos p) last))))
       current)
 
-    (sort-pipes new-pipes)))
+    (sort-pipes (reverse new-pipes))))
 
 (define (commit-pipe-sets commits)
   (if (null? commits)
@@ -824,9 +899,9 @@
     (set-cell-type! (cell-at commit-pos) (if is-merge? 2 1))
 
     (trim-right
-      (let loop ([i 0] [out ""])
+      (let loop ([i 0] [parts '()])
         (if (>= i (vector-length cells))
-          out
+          (string-join (reverse parts) "")
           (let* ([c (cell-at i)]
                  [chars (box-chars (not (= (cell-up c) 0))
                          (not (= (cell-down c) 0))
@@ -837,7 +912,7 @@
                          "o"
                          (car chars))]
                  [second (if (= (cell-right c) 1) "─" " ")])
-            (loop (+ i 1) (string-append out first second))))))))
+            (loop (+ i 1) (cons (string-append first second) parts))))))))
 
 (define (spaces count)
   (let loop ([i 0] [out ""])
@@ -928,19 +1003,24 @@
 (define (commits-display-lines commits)
   (if (null? commits)
     '()
-    (let* ([graph-lines (map render-pipe-set (commit-pipe-sets commits))]
-           [hash-width (max-string-length
+    (let* ([hash-width (max-string-length
                         (map (lambda (c) (hash-ref c 'hash)) commits))]
            [author-width (max-string-length
                           (map (lambda (c) (display-author (hash-ref c 'author)))
-                            commits))])
-      (let loop ([remaining commits] [graphs graph-lines] [acc '()])
+                            commits))]
+           [initial-pipe (make-pipe 0 0 start-commit-hash
+                           (hash-ref (car commits) 'full)
+                           'starts)]
+           [nbsp (string (integer->char 160))])
+      ;; Stream rows instead of keeping every intermediate pipe set alive at
+      ;; once. The rendered output is identical to committing all rows first.
+      (let loop ([remaining commits] [pipes (list initial-pipe)] [acc '()])
         (if (null? remaining)
           (reverse acc)
           (let* ([commit (car remaining)]
-                 [graph (car graphs)]
+                 [next-pipes (get-next-pipes pipes commit)]
+                 [graph (render-pipe-set next-pipes)]
                  [decoration (hash-ref commit 'decoration)]
-                 [nbsp (string (integer->char 160))]
                  [line (string-append
                         (pad-right (hash-ref commit 'hash) hash-width)
                         " "
@@ -954,16 +1034,25 @@
                         (if (string=? decoration "")
                           ""
                           (decoration-display decoration)))])
-            (loop (cdr remaining) (cdr graphs) (cons line acc))))))))
+            (loop (cdr remaining) next-pipes (cons line acc))))))))
 
 (define (commit-display-lines commit)
   (commits-display-lines (list commit)))
 
 ;; Branches with ahead/behind counts, upstream and last commit metadata.
+(define (normalize-upstream-track track)
+  (replace-char
+    (replace-char
+      (replace-char track (integer->char 91) #\space)
+      (integer->char 93) #\space)
+    #\, #\space))
+
 (define (git-branch-list dir)
   (let* ([fs (string (integer->char 31))]
          [fmt (string-append "%(refname:short)" fs "%(HEAD)" fs
                "%(upstream:short)"
+               fs
+               "%(upstream:track)"
                fs
                "%(objectname:short)"
                fs
@@ -982,31 +1071,15 @@
         (if (null? lines)
           (reverse acc)
           (let ([parts (split-many (car lines) fs)])
-            (if (< (length parts) 5)
+            (if (< (length parts) 6)
               (loop (cdr lines) acc)
               (let* ([name (list-ref parts 0)]
                      [current? (string=? (trim (list-ref parts 1)) "*")]
                      [upstream-raw (trim (list-ref parts 2))]
                      [upstream (if (string=? upstream-raw "") #false upstream-raw)]
-                     [counts
-                       (if upstream
-                         (let ([cr (git-exec dir
-                                    (list "rev-list" "--left-right" "--count"
-                                      (string-append name "..." upstream)))])
-                           (if (hash-ref cr 'ok)
-                             (let* ([nums (split-whitespace
-                                           (trim (hash-ref cr 'stdout)))]
-                                    [ahead (if (pair? nums)
-                                            (xit-string->number (car nums))
-                                            0)]
-                                    [behind (if (> (length nums) 1)
-                                             (xit-string->number (list-ref nums 1))
-                                             0)])
-                               (cons ahead behind))
-                             (cons 0 0)))
-                         (cons 0 0))]
-                     [ahead (car counts)]
-                     [behind (cdr counts)]
+                     [track (normalize-upstream-track (trim (list-ref parts 3)))]
+                     [ahead (if upstream (number-after-token track "ahead") 0)]
+                     [behind (if upstream (number-after-token track "behind") 0)]
                      [status
                        (cond
                          [(not upstream) "local"]
@@ -1027,10 +1100,25 @@
                          'status
                          status
                          'hash
-                         (trim (list-ref parts 3))
+                         (trim (list-ref parts 4))
                          'subject
-                         (trim (list-ref parts 4)))])
+                         (trim (list-ref parts 5)))])
                 (loop (cdr lines) (cons branch acc))))))))))
+
+;; Derive the Head line for the branch manager from the branch list that is
+;; already loaded. Returns #false for detached HEAD or an unborn branch.
+(define (git-branch-head-info branches)
+  (let loop ([remaining branches])
+    (if (null? remaining)
+      #false
+      (let ([branch (car remaining)])
+        (if (hash-ref branch 'current)
+          (hash 'branch (hash-ref branch 'name)
+            'upstream (hash-ref branch 'upstream)
+            'ahead (hash-ref branch 'ahead)
+            'behind (hash-ref branch 'behind)
+            'status (hash-ref branch 'status))
+          (loop (cdr remaining)))))))
 
 ;; Local tags available as checkout targets in the branch source picker.
 (define (git-tag-list dir)
@@ -1200,23 +1288,74 @@
           (hash-ref res 'stderr))])))
 
 ;; Merge in progress helpers. MERGE_HEAD exists only while a merge is unresolved.
-(define (git-merge-in-progress? dir)
-  (hash-ref (git-exec dir '("rev-parse" "--verify" "MERGE_HEAD")) 'ok))
-
-(define (git-merge-branch-name dir)
-  (let ([res (git-exec dir '("rev-parse" "MERGE_HEAD"))])
+(define (git-merge-head-hash dir)
+  (let ([res (git-exec dir '("rev-parse" "--verify" "MERGE_HEAD"))])
     (if (hash-ref res 'ok)
-      (let* ([hash (trim (hash-ref res 'stdout))]
-             [refs (git-exec dir
-                    (list "for-each-ref" "--points-at" hash
-                      "--format=%(refname:short)"
-                      "refs/heads"))]
-             [out (trim (hash-ref refs 'stdout))])
-        (if (string=? out "") hash out))
+      (trim (hash-ref res 'stdout))
       #false)))
 
+(define (git-merge-in-progress? dir)
+  (if (git-merge-head-hash dir) #true #false))
+
+(define (git-merge-branch-for-hash dir hash)
+  (let* ([refs (git-exec dir
+                 (list "for-each-ref" "--points-at" hash
+                   "--format=%(refname:short)"
+                   "refs/heads"))]
+         [out (trim (hash-ref refs 'stdout))])
+    (if (string=? out "") hash out)))
+
+(define (git-merge-branch-name dir)
+  (let ([merge-hash (git-merge-head-hash dir)])
+    (if merge-hash
+      (git-merge-branch-for-hash dir merge-hash)
+      #false)))
+
+;; Resolve merge state once per repository refresh. The status renderer uses
+;; this cached value for fold/unfold so rendering never spawns Git.
+(define (git-merge-info dir)
+  (let ([merge-hash (git-merge-head-hash dir)])
+    (if merge-hash
+      (hash 'active #true 'branch (git-merge-branch-for-hash dir merge-hash))
+      (hash 'active #false 'branch #false))))
+
+;; Build one consistent repository snapshot for all open xit buffers. When the
+;; graph must be rebuilt, ON-GRAPH-MISS receives a fast status snapshot with the
+;; previous (or empty) graph so the UI can render before full history loads.
+(define (git-repo-snapshot dir [previous-graph #false] [force-graph? #false]
+         [on-graph-miss #false])
+  (let* ([entries (git-status-entries dir)]
+         [head (hash-ref entries 'branch)]
+         [merge (git-merge-info dir)]
+         [fingerprint (git-refs-fingerprint dir)]
+         [reuse? (and (not force-graph?)
+                   previous-graph
+                   (string=? fingerprint (hash-ref previous-graph 'fingerprint)))])
+    (unless reuse?
+      (when on-graph-miss
+        (let ([graph (or previous-graph (empty-graph-snapshot fingerprint))])
+          (on-graph-miss
+            (hash 'dir dir
+              'entries entries
+              'head head
+              'graph graph
+              'commits (hash-ref graph 'commits)
+              'graph-lines (hash-ref graph 'lines)
+              'merge-info merge)))))
+    (let ([graph (if reuse?
+                   previous-graph
+                   (make-graph-snapshot fingerprint (git-recent-commits dir)))])
+      (hash 'dir dir
+        'entries entries
+        'head head
+        'graph graph
+        'commits (hash-ref graph 'commits)
+        'graph-lines (hash-ref graph 'lines)
+        'merge-info merge))))
+
 (define (git-merge-continue! dir)
-  (git-exec dir '("-c" "core.editor=true" "merge" "--continue")))
+  (git-exec dir '("-c" "core.editor=true" "merge" "--continue")
+    (list (cons "GIT_EDITOR" "true"))))
 
 (define (git-merge-abort! dir)
   (git-exec dir '("merge" "--abort")))
@@ -1735,12 +1874,58 @@
               (string-join (reverse lines) "\n")
               (loop (cons line lines)))))))))
 
+;; Cache key for one file's inline diff while the status snapshot is unchanged.
+(define (status-diff-key section path)
+  (string-append
+    (cond
+      [(eq? section 'unmerged) "unmerged"]
+      [(eq? section 'unstaged) "unstaged"]
+      [(eq? section 'staged) "staged"]
+      [(eq? section 'untracked) "untracked"]
+      [else "entry"])
+    (string (integer->char 0))
+    path))
+
+(define (compute-status-entry-diff repo-dir head-info merge-info section path)
+  (if (eq? section 'unmerged)
+    (let* ([text (read-text-file-safe (path-join repo-dir path))]
+           [blocks (parse-conflict-blocks text)])
+      (if (null? blocks)
+        (git-diff-target repo-dir
+          (hash 'type 'entry 'section section 'path path))
+        (format-conflict-diff path blocks
+          (map (lambda (_) #false) blocks)
+          0
+          (hash-ref head-info 'branch)
+          (let ([branch (if merge-info (hash-ref merge-info 'branch) #false)])
+            (or branch (git-merge-branch-name repo-dir) "incoming")))))
+    (git-diff-target repo-dir
+      (hash 'type 'entry 'section section 'path path))))
+
+(define (cached-status-entry-diff repo-dir head-info merge-info section path
+         diff-cache)
+  (if diff-cache
+    (let* ([key (status-diff-key section path)]
+           [cached (hash-try-get (unbox diff-cache) key)])
+      (if cached
+        cached
+        (let ([diff (compute-status-entry-diff repo-dir head-info merge-info
+                      section path)])
+          (set-box! diff-cache (hash-insert (unbox diff-cache) key diff))
+          diff)))
+    (compute-status-entry-diff repo-dir head-info merge-info section path)))
+
 ;; Format the full interactive git status buffer
-(define (format-status-buffer repo-dir head-info entries recent-commits show-help? [expanded-paths '()])
+(define (format-status-buffer repo-dir head-info entries recent-commits show-help?
+         [expanded-paths '()] [graph-lines #false] [merge-info #false]
+         [diff-cache #false])
   (let* ([unmerged (hash-ref entries 'unmerged)]
          [unstaged (hash-ref entries 'unstaged)]
          [staged (hash-ref entries 'staged)]
          [untracked (hash-ref entries 'untracked)]
+         [merge (if merge-info merge-info (git-merge-info repo-dir))]
+         [rendered-graph-lines
+           (if graph-lines graph-lines (commits-display-lines recent-commits))]
          [out-lines '()])
 
     (define (emit! line)
@@ -1754,19 +1939,8 @@
         (emit! (string-append (if expanded? "v " "> ") status "  " path))
         (when expanded?
           (let ([diff
-                  (if (eq? section 'unmerged)
-                    (let* ([text (read-text-file-safe (path-join repo-dir path))]
-                           [blocks (parse-conflict-blocks text)])
-                      (if (null? blocks)
-                        (git-diff-target repo-dir
-                          (hash 'type 'entry 'section section 'path path))
-                        (format-conflict-diff path blocks
-                          (map (lambda (_) #false) blocks)
-                          0
-                          (hash-ref head-info 'branch)
-                          (or (git-merge-branch-name repo-dir) "incoming"))))
-                    (git-diff-target repo-dir
-                      (hash 'type 'entry 'section section 'path path)))])
+                  (cached-status-entry-diff repo-dir head-info merge section path
+                    diff-cache)])
             (for-each
               (lambda (line)
                 (let ([clean (normalize-diff-line line)])
@@ -1777,9 +1951,9 @@
     ;; Header
     (emit! (string-append "Head:    " (head-display head-info)))
     (emit! (string-append "Repo:    " repo-dir))
-    (when (git-merge-in-progress? repo-dir)
+    (when (hash-ref merge 'active)
       (emit! (string-append "Merging: "
-              (or (git-merge-branch-name repo-dir) "unknown")
+              (or (hash-ref merge 'branch) "unknown")
               " ("
               (number->string (length unmerged))
               " unresolved)")))
@@ -1855,8 +2029,7 @@
     ;; Full commit graph
     (when (not (null? recent-commits))
       (emit! (string-append "Commit Graph (" (number->string (length recent-commits)) ")"))
-      (for-each emit!
-        (commits-display-lines recent-commits))
+      (for-each emit! rendered-graph-lines)
       (emit! ""))
 
     (string-join (reverse out-lines) "\n")))
@@ -1924,7 +2097,7 @@
     (string-join (reverse out-lines) "\n")))
 
 ;; Render the full branch graph buffer.
-(define (format-graph-buffer head-info commits)
+(define (format-graph-buffer head-info commits [graph-lines #false])
   (let ([out-lines '()])
     (define (emit! line)
       (set! out-lines (cons line out-lines)))
@@ -1933,7 +2106,7 @@
     (emit! "")
     (emit! "Branch Graph")
     (for-each emit!
-      (commits-display-lines commits))
+      (if graph-lines graph-lines (commits-display-lines commits)))
     (string-join (reverse out-lines) "\n")))
 
 ;; Branch name from a rendered branch line. Git branch names contain no spaces.
@@ -2283,6 +2456,13 @@
                     (git-exec dir '("diff" "HEAD"))
                     (git-exec dir '("diff")))])
           (hash-ref res 'stdout))])))
+
+;; Whole staged diff for the commit editor preview in one Git process.
+(define (git-staged-diff dir)
+  (let ([res (git-exec dir '("diff" "--staged"))])
+    (if (hash-ref res 'ok)
+      (normalize-diff-text (hash-ref res 'stdout))
+      "")))
 
 ;; Build push arguments. A branch whose upstream is missing or still points at
 ;; the branch it was created from is published to origin with --set-upstream.

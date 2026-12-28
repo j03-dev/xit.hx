@@ -251,6 +251,16 @@
       "pull updates local history")
     (xit-write-text! (path-join repo "file.txt") "third\n")
     (xit-commit-all! repo "local update")
+    (let* ([branches (git-branch-list repo)]
+           [main (car (filter (lambda (branch)
+                               (string=? (hash-ref branch 'name) "main"))
+                       branches))])
+      (xit-test-equal! 1 (hash-ref main 'ahead)
+        "branch manager sees local commits to push")
+      (xit-test-equal! 0 (hash-ref main 'behind)
+        "ahead branch has no remote commits to pull")
+      (xit-test-equal! "need push" (hash-ref main 'status)
+        "branch manager reports push requirement"))
     (xit-test-equal! '("push" "--tags" "origin" "main") (git-push-args repo)
       "tracked upstream uses ordinary push")
     (xit-test-assert! (hash-ref (git-push! repo) 'success)
@@ -553,6 +563,164 @@
           "origin has the pushed tag")))
     void))
 
+(define (xit-run-performance-cache-tests root)
+  (let* ([repo (xit-new-repo! root "cache repo")]
+         [tracked "cache file.txt"]
+         [path (path-join repo tracked)])
+    (xit-write-text! path "base\n")
+    (xit-commit-all! repo "cache base")
+    (let* ([snap-one (git-graph-snapshot repo)]
+           [reused (git-graph-snapshot repo snap-one #false)]
+           [head-commit (car (hash-ref snap-one 'commits))])
+      (xit-test-assert! (eq? snap-one reused)
+        "graph snapshot reuses cache while refs are unchanged")
+      (xit-test-equal! (hash-ref head-commit 'full)
+        (hash-ref (hash-try-get (hash-ref snap-one 'index)
+                     (hash-ref head-commit 'hash))
+          'full)
+        "graph snapshot indexes commits by short hash")
+      (git-store-graph-snapshot! repo snap-one)
+      (xit-test-assert! (eq? snap-one (git-cached-graph-snapshot repo))
+        "graph snapshot stores in repository cache")
+      (let ([partials '()])
+        (let* ([snapshot
+                 (git-repo-snapshot repo #false #false
+                   (lambda (partial)
+                     (set! partials (cons partial partials))))]
+               [reuse-partials '()])
+          (xit-test-equal! 1 (length partials)
+            "graph miss emits one fast partial status snapshot")
+          (xit-test-equal! '() (hash-ref (car partials) 'commits)
+            "partial snapshot renders before the commit graph loads")
+          (xit-test-equal! (hash-ref snapshot 'entries)
+            (hash-ref (car partials) 'entries)
+            "partial snapshot already carries status entries")
+          (git-repo-snapshot repo snap-one #false
+            (lambda (partial)
+              (set! reuse-partials (cons partial reuse-partials))))
+          (xit-test-equal! '() reuse-partials
+            "cached graph reuse skips the partial render")))
+      (xit-write-text! path "second\n")
+      (xit-commit-all! repo "cache second")
+      (let ([snap-two (git-graph-snapshot repo snap-one #false)])
+        (xit-test-assert! (not (eq? snap-one snap-two))
+          "graph snapshot reloads after a new commit")
+        (xit-test-equal! "cache second"
+          (hash-ref (car (hash-ref snap-two 'commits)) 'subject)
+          "refreshed graph includes new commit")
+        (xit-test-assert! (not (string=? (hash-ref snap-one 'fingerprint)
+                                (hash-ref snap-two 'fingerprint)))
+          "refs fingerprint changes with new commit")
+        (let* ([snapshot (git-repo-snapshot repo snap-two)]
+               [snapshot-head (hash-ref snapshot 'head)]
+               [actual-head (git-head-info repo)]
+               [entries (hash-ref snapshot 'entries)])
+          (xit-test-equal! (hash-ref actual-head 'branch)
+            (hash-ref snapshot-head 'branch)
+            "repository snapshot status supplies branch name")
+          (xit-test-equal! (hash-ref actual-head 'status)
+            (hash-ref snapshot-head 'status)
+            "repository snapshot status supplies branch state")
+          (xit-test-equal! (hash-ref actual-head 'ahead)
+            (hash-ref snapshot-head 'ahead)
+            "repository snapshot status supplies branch tracking counts")
+          (xit-test-equal! (hash-ref entries 'staged)
+            (hash-ref (git-status-entries repo) 'staged)
+            "repository snapshot carries status entries")
+          (xit-test-equal! (hash-ref snapshot 'commits)
+            (hash-ref (hash-ref snapshot 'graph) 'commits)
+            "repository snapshot exposes cached commits"))
+        (xit-test-assert! (hash-ref (git-tag-create! repo (xit-head-hash repo)
+                                       "cache-tag")
+                           'success)
+          "create tag to invalidate snapshot")
+        (let* ([tagged (git-graph-snapshot repo snap-two #false)]
+               [tagged-commit (car (hash-ref tagged 'commits))])
+          (xit-test-assert! (not (eq? snap-two tagged))
+            "tag ref change invalidates cached graph snapshot")
+          (xit-test-contains! (hash-ref tagged-commit 'decoration)
+            "tag: cache-tag"
+            "refreshed snapshot includes new tag decoration"))))
+    (xit-write-text! path "first change\n")
+    (let* ([entries (git-status-entries repo)]
+           [head (hash-ref entries 'branch)]
+           [commits (hash-ref (git-graph-snapshot repo) 'commits)]
+           [cache (box (hash))]
+           [expanded (list tracked)]
+           [buffer-one (format-status-buffer repo head entries commits #false
+                          expanded #false #false cache)])
+      (xit-test-contains! buffer-one "+first change"
+        "expanded status file includes its diff")
+      (xit-write-text! path "second change\n")
+      (let ([buffer-two (format-status-buffer repo head entries commits #false
+                             expanded #false #false cache)])
+        (xit-test-contains! buffer-two "+first change"
+          "status diff cache reuses diff for unchanged snapshot")
+        (xit-test-not-contains! buffer-two "+second change"
+          "cached status render avoids spawning a new diff")))
+    (let* ([snapshot (git-repo-snapshot repo)]
+           [custom-lines (list "CUSTOM GRAPH LINE")]
+           [buffer (format-status-buffer repo (hash-ref snapshot 'head)
+                      (hash-ref snapshot 'entries) (hash-ref snapshot 'commits)
+                      #false (list) custom-lines (hash-ref snapshot 'merge-info)
+                      (box (hash)))])
+      (xit-test-contains! buffer "CUSTOM GRAPH LINE"
+        "status renderer accepts pre-rendered graph lines"))
+    (xit-test-assert! (hash-ref (git-stage-all! repo) 'success)
+      "stage change for combined commit preview")
+    (xit-test-contains! (git-staged-diff repo) "+second change"
+      "commit preview uses staged diff output")
+    (let* ([branches (git-branch-list repo)]
+           [derived (git-branch-head-info branches)])
+      (xit-test-equal! "main" (hash-ref derived 'branch)
+        "branch list supplies branch manager head info")
+      (xit-test-equal! "local" (hash-ref derived 'status)
+        "derived head info carries branch tracking status"))
+    void))
+
+(define (xit-run-tracking-cache-tests root)
+  (let* ([remote (xit-new-bare-repo! root "tracking origin.git")]
+         [repo (xit-new-repo! root "tracking repo")]
+         [clone (path-join root "tracking clone")]
+         [file (path-join repo "tracked.txt")])
+    (xit-write-text! file "base\n")
+    (xit-commit-all! repo "tracking base")
+    (xit-git-ok! repo (list "remote" "add" "origin" remote))
+    (xit-test-assert! (hash-ref (git-push! repo) 'success)
+      "push base branch to tracking remote")
+    (xit-git-ok! root (list "clone" remote clone))
+    (xit-configure-repo! clone)
+    (xit-write-text! file "local\n")
+    (xit-commit-all! repo "local side")
+    (xit-write-text! (path-join clone "tracked.txt") "remote\n")
+    (xit-commit-all! clone "remote side")
+    (xit-test-assert! (hash-ref (git-push! clone) 'success)
+      "push remote side")
+    (xit-git-ok! repo '("fetch" "origin"))
+    (let* ([branches (git-branch-list repo)]
+           [main (car (filter (lambda (branch)
+                               (string=? (hash-ref branch 'name) "main"))
+                       branches))])
+      (xit-test-equal! 1 (hash-ref main 'ahead)
+        "branch tracking parses ahead count from diverged upstream")
+      (xit-test-equal! 1 (hash-ref main 'behind)
+        "branch tracking parses behind count from diverged upstream")
+      (xit-test-equal! "diverged" (hash-ref main 'status)
+        "branch tracking reports diverged upstream"))
+    (xit-git-ok! remote '("update-ref" "-d" "refs/heads/main"))
+    (xit-git-ok! repo '("fetch" "--prune" "origin"))
+    (let* ([branches (git-branch-list repo)]
+           [main (car (filter (lambda (branch)
+                               (string=? (hash-ref branch 'name) "main"))
+                       branches))])
+      (xit-test-equal! "origin/main" (hash-ref main 'upstream)
+        "branch tracking retains gone upstream label")
+      (xit-test-equal! 0 (hash-ref main 'ahead)
+        "gone upstream reports zero ahead")
+      (xit-test-equal! 0 (hash-ref main 'behind)
+        "gone upstream reports zero behind"))
+    void))
+
 (define (xit-run-workflow-tests root)
   (xit-run-git-process-safety-tests root)
   (xit-run-status-diff-commit-tests root)
@@ -562,4 +730,6 @@
   (xit-run-reword-tests root)
   (xit-run-tag-tests root)
   (xit-run-merge-abort-tests root)
+  (xit-run-performance-cache-tests root)
+  (xit-run-tracking-cache-tests root)
   void)

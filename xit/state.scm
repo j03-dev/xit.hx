@@ -42,6 +42,7 @@
   diff-buffer-alive?
   xit-focus-doc!
   xit-current-doc-id
+  xit-with-doc-focus
   xit-line-at
   xit-branch-picker-plain-char?
   xit-branch-picker-ctrl?
@@ -240,6 +241,20 @@
 (define (xit-current-doc-id)
   (with-handler (lambda (_) #false)
     (editor->doc-id (editor-focus))))
+
+;; Run THUNK with DOC-ID focused, then restore the previous focus if it was a
+;; different live document. Background refreshes use this so applying a result
+;; never leaves the user yanked away from the file they were editing.
+(define (xit-with-doc-focus doc-id thunk)
+  (let ([original (with-handler (lambda (_) #false) (xit-current-doc-id))])
+    (when (and doc-id (editor-doc-exists? doc-id))
+      (xit-focus-doc! doc-id)
+      (with-handler (lambda (_) void) (thunk))
+      (when (and original
+              (editor-doc-exists? original)
+              (not (equal? original doc-id)))
+        (xit-focus-doc! original))))
+  void)
 
 (define (xit-line-at lines n)
   (if (and (>= n 0) (< n (length lines)))
