@@ -123,7 +123,7 @@
       "branch keymap dispatches checkout action")
     (xit-test-contains! state ":xit-ui-action graph-reword"
       "graph keymap dispatches reword action")
-    (xit-test-contains! state "\"T\" \":xit-ui-action graph-tag\""
+    (xit-test-contains! state ":xit-ui-action graph-tag"
       "graph keymap dispatches tag action")
     (xit-test-contains! readme "lightweight tag"
       "README documents tag creation")

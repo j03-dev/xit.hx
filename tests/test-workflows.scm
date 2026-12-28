@@ -576,7 +576,7 @@
         "graph snapshot reuses cache while refs are unchanged")
       (xit-test-equal! (hash-ref head-commit 'full)
         (hash-ref (hash-try-get (hash-ref snap-one 'index)
-                     (hash-ref head-commit 'hash))
+                   (hash-ref head-commit 'hash))
           'full)
         "graph snapshot indexes commits by short hash")
       (git-store-graph-snapshot! repo snap-one)
@@ -631,7 +631,7 @@
             (hash-ref (hash-ref snapshot 'graph) 'commits)
             "repository snapshot exposes cached commits"))
         (xit-test-assert! (hash-ref (git-tag-create! repo (xit-head-hash repo)
-                                       "cache-tag")
+                                     "cache-tag")
                            'success)
           "create tag to invalidate snapshot")
         (let* ([tagged (git-graph-snapshot repo snap-two #false)]
@@ -648,12 +648,18 @@
            [cache (box (hash))]
            [expanded (list tracked)]
            [buffer-one (format-status-buffer repo head entries commits #false
-                          expanded #false #false cache)])
+                        expanded
+                        #false
+                        #false
+                        cache)])
       (xit-test-contains! buffer-one "+first change"
         "expanded status file includes its diff")
       (xit-write-text! path "second change\n")
       (let ([buffer-two (format-status-buffer repo head entries commits #false
-                             expanded #false #false cache)])
+                         expanded
+                         #false
+                         #false
+                         cache)])
         (xit-test-contains! buffer-two "+first change"
           "status diff cache reuses diff for unchanged snapshot")
         (xit-test-not-contains! buffer-two "+second change"
@@ -661,9 +667,13 @@
     (let* ([snapshot (git-repo-snapshot repo)]
            [custom-lines (list "CUSTOM GRAPH LINE")]
            [buffer (format-status-buffer repo (hash-ref snapshot 'head)
-                      (hash-ref snapshot 'entries) (hash-ref snapshot 'commits)
-                      #false (list) custom-lines (hash-ref snapshot 'merge-info)
-                      (box (hash)))])
+                    (hash-ref snapshot 'entries)
+                    (hash-ref snapshot 'commits)
+                    #false
+                    (list)
+                    custom-lines
+                    (hash-ref snapshot 'merge-info)
+                    (box (hash)))])
       (xit-test-contains! buffer "CUSTOM GRAPH LINE"
         "status renderer accepts pre-rendered graph lines"))
     (xit-test-assert! (hash-ref (git-stage-all! repo) 'success)

@@ -98,55 +98,92 @@
 
 (define XIT-BUFFER-KEYS
   (hash
-    "s" ":xit-ui-action stage"
-    "u" ":xit-ui-action unstage"
-    "D" ":xit-ui-action discard"
-    "ret" ":xit-ui-action activate-target"
-    "tab" ":xit-ui-action fold-toggle"
-    "o" ":xit-ui-action open"
-    "O" ":xit-ui-action resolve-ours"
-    "T" ":xit-ui-action resolve-theirs-or-tag"
-    "M" ":xit-ui-action merge-continue"
-    "X" ":xit-ui-action merge-abort"
-    "c" ":xit-ui-action commit"
-    "C" ":xit-ui-action commit-amend"
-    "R" ":xit-ui-action graph-reword"
-    "S" ":xit-ui-action stage-all"
-    "U" ":xit-ui-action unstage-all"
-    "P" ":xit-ui-action push"
-    "p" ":xit-ui-action pull"
-    "B" ":xit-ui-action branches"
-    "r" ":xit-ui-action refresh"
-    "q" ":xit-ui-action close"
-    "?" ":xit-ui-action help"))
+    "s"
+    ":xit-ui-action stage"
+    "u"
+    ":xit-ui-action unstage"
+    "D"
+    ":xit-ui-action discard"
+    "ret"
+    ":xit-ui-action activate-target"
+    "tab"
+    ":xit-ui-action fold-toggle"
+    "o"
+    ":xit-ui-action open"
+    "O"
+    ":xit-ui-action resolve-ours"
+    "T"
+    ":xit-ui-action resolve-theirs-or-tag"
+    "M"
+    ":xit-ui-action merge-continue"
+    "X"
+    ":xit-ui-action merge-abort"
+    "c"
+    ":xit-ui-action commit"
+    "C"
+    ":xit-ui-action commit-amend"
+    "R"
+    ":xit-ui-action graph-reword"
+    "S"
+    ":xit-ui-action stage-all"
+    "U"
+    ":xit-ui-action unstage-all"
+    "P"
+    ":xit-ui-action push"
+    "p"
+    ":xit-ui-action pull"
+    "B"
+    ":xit-ui-action branches"
+    "r"
+    ":xit-ui-action refresh"
+    "q"
+    ":xit-ui-action close"
+    "?"
+    ":xit-ui-action help"))
 
 (define XIT-KEYMAPS
   (hash "normal" XIT-BUFFER-KEYS "select" XIT-BUFFER-KEYS))
 
 (define XIT-BRANCH-BUFFER-KEYS
   (hash
-    "ret" ":xit-ui-action branches-checkout"
-    "tab" ":xit-ui-action branches-diff"
-    "c" ":xit-ui-action branches-create"
-    "D" ":xit-ui-action branches-delete"
-    "R" ":xit-ui-action branches-rename"
-    "M" ":xit-ui-action branches-merge"
-    "p" ":xit-ui-action pull"
-    "P" ":xit-ui-action push"
-    "r" ":xit-ui-action branches-refresh"
-    "q" ":xit-ui-action branches-close"
-    "?" ":xit-ui-action branches-help"))
+    "ret"
+    ":xit-ui-action branches-checkout"
+    "tab"
+    ":xit-ui-action branches-diff"
+    "c"
+    ":xit-ui-action branches-create"
+    "D"
+    ":xit-ui-action branches-delete"
+    "R"
+    ":xit-ui-action branches-rename"
+    "M"
+    ":xit-ui-action branches-merge"
+    "p"
+    ":xit-ui-action pull"
+    "P"
+    ":xit-ui-action push"
+    "r"
+    ":xit-ui-action branches-refresh"
+    "q"
+    ":xit-ui-action branches-close"
+    "?"
+    ":xit-ui-action branches-help"))
 
 (define XIT-BRANCH-KEYMAPS
   (hash "normal" XIT-BRANCH-BUFFER-KEYS "select" XIT-BRANCH-BUFFER-KEYS))
 
 (define XIT-GRAPH-BUFFER-KEYS
   (hash
-    "r" ":xit-ui-action graph-refresh"
-    "R" ":xit-ui-action graph-reword"
-    "T" ":xit-ui-action graph-tag"
-    "D" ":xit-ui-action graph-drop"
-    "q" ":xit-ui-action graph-close"))
+    "r"
+    ":xit-ui-action graph-refresh"
+    "R"
+    ":xit-ui-action graph-reword"
+    "T"
+    ":xit-ui-action graph-tag"
+    "D"
+    ":xit-ui-action graph-drop"
+    "q"
+    ":xit-ui-action graph-close"))
 
 (define XIT-GRAPH-KEYMAPS
   (hash "normal" XIT-GRAPH-BUFFER-KEYS "select" XIT-GRAPH-BUFFER-KEYS))
@@ -161,16 +198,26 @@
 (define XIT-DIFF-KEYMAPS
   (let ([keys
           (hash
-            "q" ":xit-ui-action close"
-            "v" ":xit-ui-action diff-toggle-split"
-            "n" ":xit-ui-action conflict-next"
-            "p" ":xit-ui-action conflict-prev"
-            "s" ":xit-ui-action conflict-stage-block"
-            "u" ":xit-ui-action conflict-undo"
-            "O" ":xit-ui-action conflict-ours"
-            "T" ":xit-ui-action conflict-theirs"
-            "B" ":xit-ui-action conflict-both"
-            "S" ":xit-ui-action conflict-save")])
+            "q"
+            ":xit-ui-action close"
+            "v"
+            ":xit-ui-action diff-toggle-split"
+            "n"
+            ":xit-ui-action conflict-next"
+            "p"
+            ":xit-ui-action conflict-prev"
+            "s"
+            ":xit-ui-action conflict-stage-block"
+            "u"
+            ":xit-ui-action conflict-undo"
+            "O"
+            ":xit-ui-action conflict-ours"
+            "T"
+            ":xit-ui-action conflict-theirs"
+            "B"
+            ":xit-ui-action conflict-both"
+            "S"
+            ":xit-ui-action conflict-save")])
     (hash "normal" keys "select" keys)))
 
 (define (xit-install-buffer-keymap! label bindings)
@@ -251,8 +298,8 @@
       (xit-focus-doc! doc-id)
       (with-handler (lambda (_) void) (thunk))
       (when (and original
-              (editor-doc-exists? original)
-              (not (equal? original doc-id)))
+             (editor-doc-exists? original)
+             (not (equal? original doc-id)))
         (xit-focus-doc! original))))
   void)
 

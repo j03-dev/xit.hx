@@ -37,17 +37,22 @@
          [graph-lines (hash-ref snapshot 'graph-lines)]
          [merge-info (hash-ref snapshot 'merge-info)]
          [text-buf (format-status-buffer dir head-info entries commits
-                     (xit-state-ref 'show-help)
-                     (xit-state-ref 'expanded-paths)
-                     graph-lines merge-info *xit-status-diff-cache*)]
+                    (xit-state-ref 'show-help)
+                    (xit-state-ref 'expanded-paths)
+                    graph-lines
+                    merge-info
+                    *xit-status-diff-cache*)]
          [lines (split-many text-buf "\n")]
          [cur-line (or target-line (get-current-line-number))]
          [safe-line (max 0 (min cur-line (- (length lines) 1)))])
     (xit-state-set! 'original-sections
       (hash 'staged (map cdr (hash-ref entries 'staged))
-        'unstaged (map cdr (hash-ref entries 'unstaged))
-        'untracked (hash-ref entries 'untracked)
-        'unmerged (map cdr (hash-ref entries 'unmerged))))
+        'unstaged
+        (map cdr (hash-ref entries 'unstaged))
+        'untracked
+        (hash-ref entries 'untracked)
+        'unmerged
+        (map cdr (hash-ref entries 'unmerged))))
     (select_all)
     (replace-selection-with text-buf)
     (collapse_selection)
@@ -57,10 +62,10 @@
 ;; graph is still being loaded in the worker thread.
 (define (status-apply-partial! generation doc-id dir snapshot target-line)
   (when (and (= generation *xit-status-refresh-generation*)
-          (not (= generation *xit-status-refresh-completed-generation*))
-          (git-buffer-alive?)
-          (equal? doc-id (xit-state-ref 'doc-id))
-          (string=? dir (xit-state-ref 'dir)))
+         (not (= generation *xit-status-refresh-completed-generation*))
+         (git-buffer-alive?)
+         (equal? doc-id (xit-state-ref 'doc-id))
+         (string=? dir (xit-state-ref 'dir)))
     (set! *xit-status-snapshot* snapshot)
     (set! *xit-status-diff-cache* (box (hash)))
     (xit-with-doc-focus doc-id
@@ -69,9 +74,9 @@
 
 (define (status-apply-snapshot! generation doc-id dir snapshot target-line)
   (when (and (= generation *xit-status-refresh-generation*)
-          (git-buffer-alive?)
-          (equal? doc-id (xit-state-ref 'doc-id))
-          (string=? dir (xit-state-ref 'dir)))
+         (git-buffer-alive?)
+         (equal? doc-id (xit-state-ref 'doc-id))
+         (string=? dir (xit-state-ref 'dir)))
     (set! *xit-status-refresh-completed-generation* generation)
     (set! *xit-status-snapshot* snapshot)
     ;; A full refresh may reflect changed file contents, so expanded diffs are
@@ -104,7 +109,8 @@
                           (hx.with-context
                             (lambda ()
                               (status-apply-partial! generation doc-id dir
-                                partial target-line))))))))])
+                                partial
+                                target-line))))))))])
           (hx.with-context
             (lambda ()
               (status-refresh-done! generation doc-id dir target-line res))))))
@@ -113,13 +119,13 @@
 (define (status-refresh-done! generation doc-id dir target-line res)
   (set! *xit-status-refresh-busy?* #false)
   (when (and (= generation *xit-status-refresh-generation*)
-          (hash-ref res 'ok))
+         (hash-ref res 'ok))
     (let* ([snapshot (hash-ref res 'snapshot)]
            [graph (hash-ref snapshot 'graph)])
       (git-store-graph-snapshot! dir graph)
       (status-apply-snapshot! generation doc-id dir snapshot target-line)))
   (let ([pending-callback (or *xit-status-refresh-pending-callback*
-                          *xit-status-refresh-current-callback*)])
+                           *xit-status-refresh-current-callback*)])
     (set! *xit-status-refresh-current-callback* #false)
     (when *xit-status-refresh-pending?*
       (let ([force? *xit-status-refresh-pending-force?*]
@@ -131,7 +137,10 @@
         (let ([pending-dir (xit-state-ref 'dir)])
           (when (and pending-dir (git-buffer-alive?))
             (status-start-refresh! pending-dir *xit-status-refresh-generation*
-              (xit-state-ref 'doc-id) force? target pending-callback)))))
+              (xit-state-ref 'doc-id)
+              force?
+              target
+              pending-callback)))))
     (unless *xit-status-refresh-pending?*
       (set! *xit-status-refresh-pending-callback* #false)))
   void)
@@ -147,19 +156,23 @@
       (when on-applied
         (set! *xit-status-refresh-pending-callback* on-applied)))
     (status-start-refresh! dir *xit-status-refresh-generation*
-      (xit-state-ref 'doc-id) force? target-line on-applied))
+      (xit-state-ref 'doc-id)
+      force?
+      target-line
+      on-applied))
   void)
 
 ;; Full refresh runs off the editor thread and coalesces overlapping requests.
 ;; Passing REUSE-SNAPSHOT? enables the fast fold/unfold path, which renders from
 ;; the current snapshot and only fetches a diff for a newly expanded file.
 (define (refresh-git-buffer! [target-line #false] [reuse-snapshot? #false]
-         [force? #false] [on-applied #false])
+         [force? #false]
+         [on-applied #false])
   (let ([dir (xit-state-ref 'dir)])
     (when (and dir (git-buffer-alive?))
       (if (and reuse-snapshot?
-            *xit-status-snapshot*
-            (string=? dir (hash-ref *xit-status-snapshot* 'dir)))
+           *xit-status-snapshot*
+           (string=? dir (hash-ref *xit-status-snapshot* 'dir)))
         (begin
           (xit-with-doc-focus (xit-state-ref 'doc-id)
             (lambda ()
@@ -191,7 +204,8 @@
                   (set-scratch-buffer-name! XIT-BUFFER-NAME)
                   (xit-install-buffer-keymap! XIT-BUFFER-NAME XIT-KEYMAPS)
                   (helix.keymaps.#%add-reverse-mapping
-                    (doc-id->usize doc-id) XIT-BUFFER-NAME)
+                    (doc-id->usize doc-id)
+                    XIT-BUFFER-NAME)
                   (refresh-git-buffer! 4)
                   (xit-set-buffer-language! "xit" "git-commit"))))))))))
 

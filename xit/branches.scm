@@ -81,7 +81,7 @@
   (xit-with-doc-focus doc-id
     (lambda ()
       (let* ([text-buf (format-branch-buffer dir head-info branches
-                          *xit-branch-show-help*)]
+                        *xit-branch-show-help*)]
              [lines (split-many text-buf "\n")]
              [cur-line (or target-line (get-current-line-number))]
              [safe-line (max 0 (min cur-line (- (length lines) 1)))])
@@ -100,7 +100,7 @@
                   (hash 'ok #false 'error (to-string err)))
                 (let* ([branches (git-branch-list dir)]
                        [head (or (git-branch-head-info branches)
-                               (git-head-info dir))])
+                              (git-head-info dir))])
                   (hash 'ok #true 'head head 'branches branches)))])
         (hx.with-context
           (lambda ()
@@ -110,12 +110,14 @@
 (define (branch-refresh-done! generation dir doc-id target-line res)
   (set! *xit-branch-refresh-busy?* #false)
   (when (and (= generation *xit-branch-refresh-generation*)
-          (hash-ref res 'ok)
-          (branch-buffer-alive?)
-          (equal? doc-id *xit-branch-doc-id*)
-          (equal? dir (xit-state-ref 'dir)))
+         (hash-ref res 'ok)
+         (branch-buffer-alive?)
+         (equal? doc-id *xit-branch-doc-id*)
+         (equal? dir (xit-state-ref 'dir)))
     (render-branch-snapshot! doc-id dir
-      (hash-ref res 'head) (hash-ref res 'branches) target-line))
+      (hash-ref res 'head)
+      (hash-ref res 'branches)
+      target-line))
   (when *xit-branch-refresh-pending?*
     (let ([target *xit-branch-refresh-pending-target*]
           [pending-dir (xit-state-ref 'dir)])
@@ -123,7 +125,9 @@
       (set! *xit-branch-refresh-pending-target* #false)
       (when (and pending-dir (branch-buffer-alive?))
         (branch-start-refresh! pending-dir
-          *xit-branch-refresh-generation* *xit-branch-doc-id* target))))
+          *xit-branch-refresh-generation*
+          *xit-branch-doc-id*
+          target))))
   void)
 
 (define (refresh-branch-buffer! [target-line #false])
@@ -135,7 +139,9 @@
         (set! *xit-branch-refresh-pending?* #true)
         (set! *xit-branch-refresh-pending-target* target-line))
       (branch-start-refresh! (xit-state-ref 'dir)
-        *xit-branch-refresh-generation* *xit-branch-doc-id* target-line)))
+        *xit-branch-refresh-generation*
+        *xit-branch-doc-id*
+        target-line)))
   void)
 
 ;; Open or focus the branch manager buffer.

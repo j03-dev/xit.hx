@@ -45,7 +45,7 @@
   (xit-with-doc-focus doc-id
     (lambda ()
       (let* ([text-buf (format-graph-buffer head (hash-ref graph 'commits)
-                          (hash-ref graph 'lines))]
+                        (hash-ref graph 'lines))]
              [lines (split-many text-buf "\n")]
              [cur-line (or target-line (get-current-line-number))]
              [safe-line (max 0 (min cur-line (- (length lines) 1)))])
@@ -58,10 +58,10 @@
 ;; full history query finishes.
 (define (graph-apply-partial! generation dir doc-id head graph target-line)
   (when (and (= generation *xit-graph-refresh-generation*)
-          (not (= generation *xit-graph-refresh-completed-generation*))
-          (graph-buffer-alive?)
-          (equal? doc-id *xit-graph-doc-id*)
-          (equal? dir *xit-graph-dir*))
+         (not (= generation *xit-graph-refresh-completed-generation*))
+         (graph-buffer-alive?)
+         (equal? doc-id *xit-graph-doc-id*)
+         (equal? dir *xit-graph-dir*))
     (render-graph-snapshot! doc-id head graph target-line)))
 
 (define (graph-start-refresh! dir generation doc-id force? target-line)
@@ -76,28 +76,34 @@
                   (let* ([head (git-head-info dir)]
                          [fingerprint (git-refs-fingerprint dir)]
                          [reuse? (and (not force?)
-                                   previous
-                                   (string=? fingerprint
-                                     (hash-ref previous 'fingerprint)))]
+                                  previous
+                                  (string=? fingerprint
+                                    (hash-ref previous 'fingerprint)))]
                          [partial-graph
                            (if reuse?
                              #false
                              (or previous
                                (hash 'fingerprint fingerprint
-                                 'commits '()
-                                 'lines '()
-                                 'index (hash))))])
+                                 'commits
+                                 '()
+                                 'lines
+                                 '()
+                                 'index
+                                 (hash))))])
                     (unless reuse?
                       (with-handler
                         (lambda (_) void)
                         (hx.with-context
                           (lambda ()
                             (graph-apply-partial! generation dir doc-id head
-                              partial-graph target-line)))))
+                              partial-graph
+                              target-line)))))
                     (hash 'ok #true
-                      'head head
-                      'graph (git-graph-snapshot dir previous force?
-                               fingerprint)))))])
+                      'head
+                      head
+                      'graph
+                      (git-graph-snapshot dir previous force?
+                        fingerprint))))])
           (hx.with-context
             (lambda ()
               (graph-refresh-done! generation dir doc-id target-line res))))))
@@ -106,13 +112,13 @@
 (define (graph-refresh-done! generation dir doc-id target-line res)
   (set! *xit-graph-refresh-busy?* #false)
   (when (and (= generation *xit-graph-refresh-generation*)
-          (hash-ref res 'ok))
+         (hash-ref res 'ok))
     (set! *xit-graph-refresh-completed-generation* generation)
     (let ([graph (hash-ref res 'graph)])
       (git-store-graph-snapshot! dir graph)
       (when (and (graph-buffer-alive?)
-              (equal? doc-id *xit-graph-doc-id*)
-              (equal? dir *xit-graph-dir*))
+             (equal? doc-id *xit-graph-doc-id*)
+             (equal? dir *xit-graph-dir*))
         (render-graph-snapshot! doc-id (hash-ref res 'head) graph target-line))))
   (when *xit-graph-refresh-pending?*
     (let ([force? *xit-graph-refresh-pending-force?*]
@@ -122,7 +128,9 @@
       (set! *xit-graph-refresh-pending-target* #false)
       (when (and (graph-buffer-alive?) *xit-graph-dir*)
         (graph-start-refresh! *xit-graph-dir* *xit-graph-refresh-generation*
-          *xit-graph-doc-id* force? target))))
+          *xit-graph-doc-id*
+          force?
+          target))))
   void)
 
 ;; Refresh the graph off the editor thread, coalescing overlapping requests.
@@ -137,24 +145,28 @@
           (or *xit-graph-refresh-pending-force?* force?))
         (set! *xit-graph-refresh-pending-target* target-line))
       (graph-start-refresh! *xit-graph-dir*
-        *xit-graph-refresh-generation* *xit-graph-doc-id*
-        force? target-line)))
+        *xit-graph-refresh-generation*
+        *xit-graph-doc-id*
+        force?
+        target-line)))
   void)
 
 ;; Apply a graph snapshot that the status refresher already built. This avoids
 ;; two concurrent full-history queries when both buffers refresh together.
 (define (apply-graph-snapshot! dir snapshot)
   (when (and *xit-graph-dir*
-          (graph-buffer-alive?)
-          (equal? dir *xit-graph-dir*)
-          (equal? dir (hash-ref snapshot 'dir)))
+         (graph-buffer-alive?)
+         (equal? dir *xit-graph-dir*)
+         (equal? dir (hash-ref snapshot 'dir)))
     (set! *xit-graph-refresh-generation*
       (+ *xit-graph-refresh-generation* 1))
     (set! *xit-graph-refresh-pending?* #false)
     (set! *xit-graph-refresh-pending-force?* #false)
     (set! *xit-graph-refresh-pending-target* #false)
     (render-graph-snapshot! *xit-graph-doc-id*
-      (hash-ref snapshot 'head) (hash-ref snapshot 'graph) #false))
+      (hash-ref snapshot 'head)
+      (hash-ref snapshot 'graph)
+      #false))
   void)
 
 (define (open-graph-buffer-for-dir dir)

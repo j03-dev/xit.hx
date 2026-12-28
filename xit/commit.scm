@@ -55,7 +55,8 @@
 
 ;; Open the commit buffer as a real file so Helix :w works like git commit.
 (define (open-commit-buffer! amend? [reword-hash #false] [reword-message #false]
-         [repo-dir #false] [preloaded-status #false])
+         [repo-dir #false]
+         [preloaded-status #false])
   (set! *xit-commit-amend?* amend?)
   (set! *xit-commit-reword?* (and reword-hash #true))
   (set! *xit-commit-reword-hash* reword-hash)
