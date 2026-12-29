@@ -130,9 +130,10 @@ Back in `*git*`, `M` continues the merge and `X` aborts it. Press `v` in
 on the right; press `v` again to return to one buffer.
 
 The `Head:` line shows the current branch, upstream, ahead/behind counts and
-whether it needs a push or pull. The `Commit Graph` section shows the full
-history of every local branch and tag, with remote-only commits and remote
-decorations hidden. Press `R` on a commit row in this section or in `*git-graph*` to open
+whether it needs a push or pull. The `Commit Graph` section shows the history
+of the current branch (`HEAD`), in topo order like lazygit, with other local
+branches, tags and remote refs shown only as decorations when they point to
+those commits. Press `R` on a commit row in this section or in `*git-graph*` to open
 its complete message in `*git-commit*`. Edit long title lines with normal
 Helix movement and add or change body lines as needed; `:w` saves and `q`
 cancels. Commit rows are `hash author graph subject`; hash and author are padded

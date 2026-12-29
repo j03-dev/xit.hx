@@ -166,6 +166,22 @@
         "graph rows include commit nodes"))
     (xit-test-assert! (member "graph-tag" (git-tag-list repo))
       "tag list includes local tag for branch source picker")
+    (xit-git-ok! repo '("checkout" "-b" "unmerged-only" "main"))
+    (xit-write-text! (path-join repo "unmerged-only.txt") "unmerged\n")
+    (xit-commit-all! repo "unmerged-only subject")
+    (let ([branch-fingerprint (git-refs-fingerprint repo)])
+      (xit-test-assert! (member "unmerged-only subject"
+                         (map (lambda (commit) (hash-ref commit 'subject))
+                           (git-recent-commits repo)))
+        "graph includes commits reachable from the current branch")
+      (xit-git-ok! repo '("checkout" "main"))
+      (xit-test-assert! (not (member "unmerged-only subject"
+                            (map (lambda (commit) (hash-ref commit 'subject))
+                              (git-recent-commits repo))))
+        "graph excludes commits from other local branches")
+      (xit-test-assert! (not (string=? branch-fingerprint
+                                (git-refs-fingerprint repo)))
+        "graph fingerprint changes when HEAD switches branches"))
     void))
 
 (define (xit-run-conflict-tests root)

@@ -484,7 +484,7 @@
   (let* ([fs (string (integer->char 31))]
          [fmt (string-append "%H" fs "%h" fs "%an" fs "%P" fs "%s" fs "%d")]
          [args (append
-                (list "log" "--branches" "--tags" "--decorate"
+                (list "log" "HEAD" "--topo-order" "--decorate"
                   "--decorate-refs=refs/heads"
                   "--decorate-refs=refs/tags")
                 (if count
@@ -507,10 +507,9 @@
         (call-with-input-file shallow-path read-port-to-string))
       "")))
 
-;; Cheap fingerprint of exactly the refs and shallow boundaries that feed the
-;; graph (`git log --branches --tags`). Reuse the cached commit list and
-;; rendered graph when it has not changed instead of re-running the whole
-;; history query.
+;; Cheap fingerprint of the refs and shallow boundaries that feed the graph
+;; (`git log HEAD`, like lazygit). HEAD itself must be part of the fingerprint
+;; so switching branches invalidates the cached commit list and decorations.
 (define (git-refs-fingerprint dir)
   (let* ([fs (string (integer->char 31))]
          [fmt (string-append "%(refname)" fs "%(objectname)")]
@@ -521,10 +520,19 @@
          [refs (if (hash-ref res 'ok)
                  (hash-ref res 'stdout)
                  "")]
+         [head-hash-res (git-exec dir '("rev-parse" "--verify" "HEAD"))]
+         [head-hash (if (hash-ref head-hash-res 'ok)
+                      (trim (hash-ref head-hash-res 'stdout))
+                      "")]
+         [head-ref-res (git-exec dir '("symbolic-ref" "-q" "HEAD"))]
+         [head-ref (if (hash-ref head-ref-res 'ok)
+                     (trim (hash-ref head-ref-res 'stdout))
+                     "detached")]
+         [head (string-append head-ref fs head-hash)]
          [shallow (git-shallow-fingerprint dir)])
     (if (string=? shallow "")
-      refs
-      (string-append refs "\n--shallow--\n" shallow))))
+      (string-append head "\n" refs)
+      (string-append head "\n" refs "\n--shallow--\n" shallow))))
 
 (define (commit-index-by-short-hash commits)
   ;; Older entries are inserted first so the newest matching commit wins,
